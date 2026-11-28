@@ -335,11 +335,17 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 };
 
+/** Supported UI chrome locales. Learning/AI prompt content always stays untouched. */
+export const UI_LOCALES = ["en", "zh"] as const;
+export type UiLocale = (typeof UI_LOCALES)[number];
+
 /** General settings — app-level behavior. Version DISPLAY and plans login
  *  live outside the record (package.json / auth.json) by owner decision. */
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** UI chrome language ("en" | "zh"). Defaults to "en". */
+	language?: UiLocale;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -569,7 +575,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, language: "en" },
 	dictation: { language: "en" },
 	appearance: {
 		theme: "default",
@@ -620,6 +626,7 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	if (raw.language === "en" || raw.language === "zh") out.language = raw.language;
 	return out;
 }
 

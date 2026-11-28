@@ -39,6 +39,8 @@ import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-ques
 import { isDictationActive } from "@/components/dictation";
 import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
+import { KEY_ACTION_ZH } from "@/components/settings/keyboard-section.tsx";
+import { useLocale } from "@/components/i18n";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
 
@@ -167,13 +169,14 @@ export function KeyboardShortcuts() {
  *  Until the settings milestone ships an editor, this is how shortcuts
  *  stay discoverable. */
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+	const { locale, t } = useLocale();
 	const headingId = useId();
 	const { rows: pluginRows } = usePluginShortcutRows();
 	const scopes = ["global", "chat", "graph"] as const;
 	const scopeLabels: Record<(typeof scopes)[number], string> = {
-		global: "Global",
-		chat: "Chat",
-		graph: "Graph view",
+		global: t("Global", "全局"),
+		chat: t("Chat", "会话"),
+		graph: t("Graph view", "知识图谱"),
 	};
 	return (
 		<HostDialog open={open} onClose={() => { onClose(); return "closed"; }} aria-labelledby={headingId}
@@ -187,8 +190,8 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			/>}
 		>
 				<div className="mb-4 flex items-baseline justify-between">
-					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
-					<span className="text-xs text-muted-foreground">Esc to close</span>
+					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">{t("Keyboard shortcuts", "快捷键")}</span>
+					<span className="text-xs text-muted-foreground">{t("Esc to close", "按 Esc 关闭")}</span>
 				</div>
 				{scopes.map((scope) => {
 					const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
@@ -201,7 +204,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 							<div className="flex flex-col gap-1">
 								{actions.map((a) => (
 									<div key={a.id} className="flex items-center justify-between gap-4 text-sm">
-										<span className="text-muted-foreground">{a.label}</span>
+										<span className="text-muted-foreground">{locale === "zh" ? (KEY_ACTION_ZH[a.id] ?? a.label) : a.label}</span>
 										<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
 											{formatBinding(bindingForAction(a.id))}
 										</kbd>
@@ -214,8 +217,8 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 				{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} className="mb-4" data-testid={`kbd-cheat-plugin-${pluginId}`}>
 					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</div>
 					{pluginRows.filter(row => row.pluginId === pluginId).map(row => <div key={row.id} className="mb-1 text-sm">
-						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : "Unbound"}</kbd></div>
-						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? ` · Inactive: ${row.reason}` : ""}</div>
+						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : t("Unbound", "未绑定")}</kbd></div>
+						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? t(` · Inactive: ${row.reason}`, ` · 未启用：${row.reason}`) : ""}</div>
 					</div>)}
 				</div>)}
 		</HostDialog>

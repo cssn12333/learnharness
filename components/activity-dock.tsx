@@ -3,7 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { CallUsage, JobKind, JobRecord } from "@/src/core";
+import type { CallUsage, JobKind, JobRecord, UiLocale } from "@/src/core";
+import { trLocale, useLocale, useT } from "@/components/i18n";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
 import { useServerEvent, useServerResync } from "@/components/server-events";
@@ -209,7 +210,7 @@ export interface ActivityBlob {
 }
 
 /** Merge the feed into one oldest-first blob list (the stable blob order). */
-export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
+export function toBlobs(feed: ActivityFeed, locale: UiLocale = "en"): ActivityBlob[] {
 	const blobs: ActivityBlob[] = feed.jobs.map((job) => {
 		const usage = job.usage;
 		let context: ActivityBlob["context"] = null;
@@ -249,9 +250,9 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			// 66dbea9): a pinned model whose key is gone reads as the key
 			// being needed, same quiet tone.
 			activity: isModelsRefusal(job.error)
-				? "needs model setup"
+				? trLocale(locale, "needs model setup", "需先完成模型配置")
 				: isProviderKeyRefusal(job.error)
-					? "needs a provider key"
+					? trLocale(locale, "needs a provider key", "需先添加提供商密钥")
 					: (job.activity ?? ""),
 			model: usage?.model,
 			steps: usage?.steps,
@@ -322,10 +323,11 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 type AbortState = "pending" | "failed";
 
 export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
+	const { locale, t } = useLocale();
 	const ctx = useContext(ActivityContext);
 	const feed = feedProp ?? ctx.feed;
 	const refresh = ctx.refresh;
-	const blobs = useMemo(() => toBlobs(feed), [feed]);
+	const blobs = useMemo(() => toBlobs(feed, locale), [feed, locale]);
 	const [openBlob, setOpenBlob] = useState<string | null>(null); // detail, inline-expanded
 	const [abortStates, setAbortStates] = useState<Record<string, AbortState>>({});
 	const now = useNow(blobs.length > 0);
@@ -380,9 +382,9 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 		<section data-testid="activity-section" className="border-t border-border px-3 pb-3 pt-2">
 			<div className="mb-1 flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
 				<ActivityIcon className="size-3" />
-				Background agents
+				{t("Background agents", "后台任务")}
 				{blobs.length > 0 && (
-					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
+					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title={t("Total running cost (inferred)", "运行中总开销（估算）")}>
 						{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
 				</span>
 				)}
@@ -422,21 +424,22 @@ function ActivityBlobRow({
 	abortState: AbortState | undefined;
 	onAbort: () => void;
 }) {
+	const t = useT();
 	const Icon = blob.process === "extraction" ? WaypointsIcon : (blob.jobKind && KIND_ICON[blob.jobKind]) || BotIcon;
 	const label =
 		blob.process === "extraction"
-			? `Extraction — ${blob.phase ?? "running"}`
+			? t(`Extraction — ${blob.phase ?? "running"}`, `知识提取 — ${blob.phase ?? "运行中"}`)
 			: blob.jobKind === "research"
-				? "Researcher"
+				? t("Researcher", "检索助手")
 				: blob.jobKind === "demo"
-					? "Demo builder"
+					? t("Demo builder", "演示构建")
 					: blob.jobKind === "visual"
-						? "Figure maker"
+						? t("Figure maker", "绘图助手")
 						: blob.jobKind === "pdf"
-							? "PDF reader"
+							? t("PDF reader", "PDF 阅读")
 							: blob.jobKind === "plugin"
-								? "Plugin worker"
-								: "Sub-agent";
+								? t("Plugin worker", "插件任务")
+								: t("Sub-agent", "子智能体");
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}
@@ -476,8 +479,8 @@ function ActivityBlobRow({
 					data-testid="activity-abort"
 					onClick={onAbort}
 					disabled={abortState !== undefined}
-					title={abortState === "failed" ? "Abort failed — try again" : "End this background process"}
-					aria-label={`End ${label} in ${blob.title}`}
+					title={abortState === "failed" ? t("Abort failed — try again", "停止失败 — 请重试") : t("End this background process", "终止该后台进程")}
+					aria-label={t(`End ${label} in ${blob.title}`, `终止 ${blob.title} 中的${label}`)}
 					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
 				>
 					<SquareIcon className="size-3" />
@@ -499,13 +502,13 @@ function ActivityBlobRow({
 					<div className="flex flex-col gap-1 text-muted-foreground">
 						{blob.activity && <div className="break-words">{blob.activity}</div>}
 						<div className="flex justify-between gap-2">
-							<span>Cost</span>
+							<span>{t("Cost", "花费")}</span>
 							<span className="tabular-nums text-card-foreground">
 								{planCostLabel(blob.cost, subscriptionLabel(blob.model))}
 							</span>
 						</div>
 						<div className="flex justify-between gap-2">
-							<span>Context</span>
+							<span>{t("Context", "上下文")}</span>
 							<span className="tabular-nums text-card-foreground" data-testid="activity-blob-context">
 								{blob.context === null
 									? "—"
@@ -514,25 +517,25 @@ function ActivityBlobRow({
 						</div>
 						{blob.model && (
 							<div className="flex justify-between gap-2">
-								<span>Model</span>
+								<span>{t("Model", "模型")}</span>
 								<span className="truncate text-card-foreground">{blob.model}</span>
 							</div>
 						)}
 						{blob.steps !== undefined && (
 							<div className="flex justify-between gap-2">
-								<span>Steps</span>
+								<span>{t("Steps", "步数")}</span>
 								<span className="tabular-nums text-card-foreground">{blob.steps}</span>
 							</div>
 						)}
 						{blob.chatId && (
 							<a href={`/chat/${blob.chatId}`} className="text-primary hover:underline">
-								Open session →
+								{t("Open session →", "打开会话 →")}
 							</a>
 						)}
 					</div>
 					<div className="mt-2 text-muted-foreground/80">
-					{abortState === "failed" && "Abort failed — try again"}
-					{abortState === "pending" && "Stopping…"}
+					{abortState === "failed" && t("Abort failed — try again", "停止失败 — 请重试")}
+					{abortState === "pending" && t("Stopping…", "正在停止…")}
 				</div>
 				</div>
 			)}

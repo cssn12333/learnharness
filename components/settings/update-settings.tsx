@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { UiLocale } from "@/src/core";
+import { trLocale, useLocale } from "@/components/i18n";
 import { Button } from "@/components/ui/button";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { SettingsRow, Toggle } from "./controls.tsx";
@@ -44,13 +46,21 @@ export function useUpdateState() {
 	return { state, failed };
 }
 
-export function updateStatusText(state: UpdateState | null): string | null {
+export function updateStatusText(state: UpdateState | null, locale: UiLocale = "en"): string | null {
 	switch (state?.status) {
-		case "checking": return "Checking for updates…";
-		case "downloading": return state.version ? `Downloading version ${state.version}…` : "Downloading an update…";
-		case "up-to-date": return "No newer version was found at the last check.";
-		case "downloaded": return `${state.version ? `Version ${state.version}` : "An update"} is ready. It will install when you quit the app.`;
-		case "error": return UPDATE_ERROR;
+		case "checking": return trLocale(locale, "Checking for updates…", "正在检查更新…");
+		case "downloading": return trLocale(
+			locale,
+			state.version ? `Downloading version ${state.version}…` : "Downloading an update…",
+			state.version ? `正在下载版本 ${state.version}…` : "正在下载更新…",
+		);
+		case "up-to-date": return trLocale(locale, "No newer version was found at the last check.", "上次检查未发现更新版本。");
+		case "downloaded": return trLocale(
+			locale,
+			`${state.version ? `Version ${state.version}` : "An update"} is ready. It will install when you quit the app.`,
+			`${state.version ? `版本 ${state.version}` : "新版本"}已就绪，将在退出应用时安装。`,
+		);
+		case "error": return trLocale(locale, UPDATE_ERROR, "检查更新失败，请稍后再试。");
 		default: return null;
 	}
 }
@@ -68,13 +78,14 @@ export function UpdateSettings({
 	version?: string;
 	homepage?: string;
 }) {
+	const { locale, t } = useLocale();
 	const { state, failed } = useUpdateState();
 	const [checkFailed, setCheckFailed] = useState(false);
 	useEffect(() => setCheckFailed(false), [state]);
 	const active = state !== null && state.status !== "disabled";
 	const busy = state?.status === "checking" || state?.status === "downloading";
-	const status = state?.status === "downloaded" ? updateStatusText(state)
-		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
+	const status = state?.status === "downloaded" ? updateStatusText(state, locale)
+		: failed || checkFailed ? t(UPDATE_ERROR, "检查更新失败，请稍后再试。") : updateStatusText(state, locale);
 	const releaseNotes = version && homepage ? `${homepage}/releases/tag/v${version}` : null;
 	const check = () => {
 		setCheckFailed(false);
@@ -84,28 +95,28 @@ export function UpdateSettings({
 	return (
 		<>
 			<SettingsRow
-				label={`Version ${version || "unknown"}`}
+				label={locale === "zh" ? `版本 ${version || "未知"}` : `Version ${version || "unknown"}`}
 				testid="row-version"
 				hint={
 					<>
 						{status && <span className="block" role="status" data-testid="update-status">{status}</span>}
-						{active && <span className="block">{MANUAL_UPDATE_HINT}</span>}
-						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">Release notes</a>}
+						{active && <span className="block">{t(MANUAL_UPDATE_HINT, "检查时会下载可用更新；下载完成的更新将在退出应用时安装。")}</span>}
+						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">{t("Release notes", "发行说明")}</a>}
 					</>
 				}
 			>
 				{active && (state.status === "downloaded" ? (
-					<Button type="button" size="xs" className="cursor-pointer" data-testid="update-restart" onClick={() => window.lh?.installUpdate?.()}>Restart</Button>
+					<Button type="button" size="xs" className="cursor-pointer" data-testid="update-restart" onClick={() => window.lh?.installUpdate?.()}>{t("Restart", "立即重启")}</Button>
 				) : (
 					<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" data-testid="update-check" disabled={busy} aria-busy={busy} onClick={check}>
-						{busy && <BrailleSpinner label={state.status === "downloading" ? "Downloading update" : "Checking for updates"} />}
-						Check for updates
+						{busy && <BrailleSpinner label={state.status === "downloading" ? t("Downloading update", "正在下载更新") : t("Checking for updates", "正在检查更新")} />}
+						{t("Check for updates", "检查更新")}
 					</Button>
 				))}
 			</SettingsRow>
 			{active && (
-				<SettingsRow label="Automatic updates" hint={AUTO_UPDATE_HINT} testid="row-auto-update">
-					<Toggle checked={autoUpdate} label="auto update" onChange={onAutoUpdateChange} />
+				<SettingsRow label={t("Automatic updates", "自动检查更新")} hint={t(AUTO_UPDATE_HINT, "启动时及每 24 小时检查更新。关闭此开关不会停止已在进行中或已准备安装的更新。")} testid="row-auto-update">
+					<Toggle checked={autoUpdate} label={t("auto update", "自动检查更新")} testid="toggle-auto-update" onChange={onAutoUpdateChange} />
 				</SettingsRow>
 			)}
 		</>

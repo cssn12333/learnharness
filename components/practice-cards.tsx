@@ -1,6 +1,7 @@
 "use client";
 
 import { ToolContentResponse } from "@/components/ai-elements/message";
+import { useT, useLocale } from "@/components/i18n";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { ArtifactPartProps } from "@/src/core";
 
@@ -59,6 +60,7 @@ export interface PracticeThinkingData {
 }
 
 export function ProblemCard({ part }: ArtifactPartProps) {
+	const t = useT();
 	// Always open, no chevron (owner round, 2026-10-05): the record IS the
 	// statement — same container + eyebrow discipline as the answered card
 	// and the dock (which mirrors this in Slice D). The commitment never
@@ -67,7 +69,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	const statement = typeof input.statement === "string" ? input.statement : "";
 	return (
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
-			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("Problem", "练习题")}</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse>{statement}</ToolContentResponse>
 			</div>
@@ -83,6 +85,14 @@ const OUTCOME_LABEL: Record<string, string> = {
 	dismissed: "Dismissed",
 };
 
+const OUTCOME_LABEL_ZH: Record<string, string> = {
+	solved: "已解答",
+	solvedWithHints: "经提示解答",
+	movedOn: "已跳过继续",
+	surrendered: "已放弃",
+	dismissed: "已关闭",
+};
+
 /* The outcome chips (owner round 3, 2026-10-05): the EXACT register of the
  * quiz cards' correct/incorrect bubbles. Colors per outcome — solved reads
  * green (the "correct" twin), solved-with-hints amber (succeeded with
@@ -95,6 +105,7 @@ const OUTCOME_COLOR: Record<string, string | undefined> = {
 };
 
 export function ConcludeCard({ part }: ArtifactPartProps) {
+	const t = useT();
 	// The conclusion redesigned (owner round, 2026-10-05): the SOLUTION is
 	// the hero — the modelSolution committed at pose time (part.reveal, the
 	// view-seam join), shown verbatim, never re-authored. The verdict sits
@@ -112,10 +123,12 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	if (outcome === "dismissed") {
 		return (
 			<div data-testid="conclude-card" className="my-1 px-1 text-sm text-muted-foreground/70">
-				Problem dismissed.
+				{t("Problem dismissed.", "已跳过此练习题。")}
 			</div>
 		);
 	}
+
+	const outcomeLabel = OUTCOME_LABEL[outcome] ? t(OUTCOME_LABEL[outcome], OUTCOME_LABEL_ZH[outcome] ?? OUTCOME_LABEL[outcome]) : "";
 
 	return (
 		<div data-testid="conclude-card" className="lh-card-enter relative my-1 rounded-xl border bg-card p-4">
@@ -123,9 +136,9 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			    eyebrow + the outcome in the quiz cards' EXACT chip register —
 			    no more two same-weight headings stacked. */}
 			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Concluded
-				{(OUTCOME_LABEL[outcome] ?? "") !== "" && outcome !== "dismissed" && (
-					<StatusBadge text={OUTCOME_LABEL[outcome] ?? ""} color={OUTCOME_COLOR[outcome]} />
+				{t("Concluded", "总结")}
+				{outcomeLabel !== "" && outcome !== "dismissed" && (
+					<StatusBadge text={outcomeLabel} color={OUTCOME_COLOR[outcome]} />
 				)}
 			</div>
 			{/* The verdict — plain prose under the heading, no 'Verdict:' label
@@ -141,7 +154,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 				<>
 					<div className="my-3 border-t" />
 					<div>
-						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Model solution</div>
+						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("Model solution", "参考解答")}</div>
 						<div className="lh-prose text-[15px]">
 							<ToolContentResponse>{reveal}</ToolContentResponse>
 						</div>
@@ -176,6 +189,7 @@ function MetadataPopover({
 	concludeInput: { outcome?: string; rung?: unknown; missClass?: unknown; retest?: unknown };
 	problemInput: { mode?: unknown; target?: unknown };
 }) {
+	const { locale, t } = useLocale();
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
 	const rootRef = useRef<HTMLDivElement | null>(null);
@@ -240,7 +254,7 @@ function MetadataPopover({
 				aria-expanded={open}
 				className="flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
 			>
-				Metadata
+				{t("Metadata", "题目元数据")}
 			</button>
 			{open &&
 				anchor &&
@@ -258,12 +272,12 @@ function MetadataPopover({
 						className="w-80 max-w-[calc(100vw-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 					>
 				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-						<dt className="text-muted-foreground">Mode</dt>
+						<dt className="text-muted-foreground">{t("Mode", "模式")}</dt>
 						<dd className="font-mono">{mode || "—"}</dd>
-						<dt className="text-muted-foreground">Targets</dt>
+						<dt className="text-muted-foreground">{t("Targets", "目标节点")}</dt>
 						<dd className="font-mono">
 							{targets.length === 0 ? (
-								"untagged"
+								t("untagged", "未标记")
 							) : (
 								<span>
 									{targets.map((t, i) => (
@@ -275,14 +289,14 @@ function MetadataPopover({
 								</span>
 							)}
 						</dd>
-						<dt className="text-muted-foreground">Outcome</dt>
-						<dd className="font-mono">{outcome || "—"}</dd>
-						<dt className="text-muted-foreground">Hint rung</dt>
-						<dd className="font-mono">{rung || "none"}</dd>
-						<dt className="text-muted-foreground">Miss class</dt>
-						<dd className="font-mono">{miss || "none"}</dd>
-						<dt className="text-muted-foreground">Retest</dt>
-						<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
+						<dt className="text-muted-foreground">{t("Outcome", "结果")}</dt>
+						<dd className="font-mono">{outcome ? (locale === "zh" ? (OUTCOME_LABEL_ZH[outcome] ?? outcome) : outcome) : "—"}</dd>
+						<dt className="text-muted-foreground">{t("Hint rung", "提示层级")}</dt>
+						<dd className="font-mono">{rung || t("none", "无")}</dd>
+						<dt className="text-muted-foreground">{t("Miss class", "错误类型")}</dt>
+						<dd className="font-mono">{miss || t("none", "无")}</dd>
+						<dt className="text-muted-foreground">{t("Retest", "复测")}</dt>
+						<dd className="font-mono">{retest === undefined ? "—" : retest ? t("yes", "是") : t("no", "否")}</dd>
 					</dl>
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,

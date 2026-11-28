@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld("lh", {
 	},
 	expandWindow: () => ipcRenderer.send("lh:expand-window"),
 	setAppearance: (a) => ipcRenderer.send("lh:appearance", a),
+	setLocale: (locale) => ipcRenderer.send("lh:locale", locale),
 	onZoom: (cb) => {
 		const listener = (_event, factor) => cb(factor);
 		ipcRenderer.on("lh:zoom", listener);

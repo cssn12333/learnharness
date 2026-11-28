@@ -2,6 +2,7 @@
 
 import { useContext } from "react";
 import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
+import { useLocale } from "@/components/i18n";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
 import { isModelsRefusal, isProviderKeyRefusal, type JobKind, type JobRecord } from "@/src/core";
@@ -27,10 +28,20 @@ const KIND_LABEL: Record<JobKind, string> = {
 	plugin: "Plugin worker",
 };
 
+const KIND_LABEL_ZH: Record<JobKind, string> = {
+	research: "检索代理",
+	demo: "演示代理",
+	visual: "图形代理",
+	pdf: "PDF 阅读代理",
+	plugin: "插件工作线程",
+};
+
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {
+	const { locale, t } = useLocale();
 	const jobs = useContext(JobsContext);
 	const job = jobs.find((j) => j.toolCallId === toolCallId) ?? null;
-	const label = kind === "plugin" ? job?.plugin?.label || job?.plugin?.toolName || KIND_LABEL.plugin : KIND_LABEL[kind];
+	const kindLabel = locale === "zh" ? KIND_LABEL_ZH[kind] : KIND_LABEL[kind];
+	const label = kind === "plugin" ? job?.plugin?.label || job?.plugin?.toolName || kindLabel : kindLabel;
 
 	if (!job || job.status === "running") {
 		return <DispatchActivityCard job={job} label={label} />;
@@ -42,10 +53,10 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 	// whose key is gone reads as the key being needed — the deep-link
 	// lands on the SetupDialog's first-key stage on its own.
 	if (isModelsRefusal(job.error)) {
-		return <DispatchRefusedCard label={label} line="needs model setup" button="Set up models" />;
+		return <DispatchRefusedCard label={label} line={t("needs model setup", "尚未配置模型")} button={t("Set up models", "配置模型")} />;
 	}
 	if (isProviderKeyRefusal(job.error)) {
-		return <DispatchRefusedCard label={label} line="needs a provider key" button="Add a key" />;
+		return <DispatchRefusedCard label={label} line={t("needs a provider key", "缺少服务商密钥")} button={t("Add a key", "添加密钥")} />;
 	}
 	const failed = job.status === "error";
 	return (
@@ -55,7 +66,7 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 		>
 			{failed ? <XIcon className="size-3.5 text-error" /> : <CheckIcon className="size-3.5" />}
 			<span className="font-medium uppercase tracking-wide">{label}</span>
-			<span>{failed ? "failed" : "finished"}</span>
+			<span>{failed ? t("failed", "失败") : t("finished", "已完成")}</span>
 		</div>
 	);
 }
@@ -86,6 +97,7 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 }
 
 function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: string }) {
+	const { locale, t } = useLocale();
 	// Elapsed from createdAt — jobs appear here only via the jobs feed (post-mount),
 	// so no SSR/hydration mismatch.
 	const elapsed =
@@ -100,9 +112,9 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 				    the Braille spinner replaces the pulsing dot — one indicator
 				    everywhere. This is the ONLY dispatch-card change; the card's
 				    shape is untouched. */}
-				<BrailleSpinner label={`${label} running`} />
+				<BrailleSpinner label={`${label} ${t("running", "运行中")}`} />
 				{label}
-				{elapsed !== null && <span className="font-normal">· {elapsed}s</span>}
+				{elapsed !== null && <span className="font-normal">{locale === "zh" ? `· ${elapsed} 秒` : `· ${elapsed}s`}</span>}
 			</div>
 			{job?.activity && (
 				<div className="mt-1 truncate text-sm text-muted-foreground" data-testid="dispatch-activity-line">
@@ -111,7 +123,7 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 			)}
 			{!job && (
 				<div className="mt-1 text-sm text-muted-foreground" data-testid="dispatch-pending">
-					Dispatched…
+					{t("Dispatched…", "已派发…")}
 				</div>
 			)}
 		</div>

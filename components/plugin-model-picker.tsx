@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { PluginModelPickerProps, PluginThinkingPickerProps } from "@/src/core";
+import { useT } from "@/components/i18n";
 import { useModelCatalog } from "@/components/model-catalog";
 import { ModelPickerPill } from "@/components/model-picker-pill";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -37,6 +38,7 @@ export function usePluginMenuDismiss(open: boolean, root: RefObject<HTMLElement 
 }
 
 export function PluginModelPicker({ value, onChange, disabled, onError, commandRef }: PluginModelPickerProps & Extra) {
+	const t = useT();
 	const { catalog, refresh } = useModelCatalog();
 	const root = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
@@ -51,7 +53,7 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 		return () => { off?.(); if (commandRef) commandRef.current = null; };
 	});
 	return <div ref={root} className="relative inline-flex" data-plugin-model-picker="">
-		<ModelPickerPill disabled={disabled} aria-label="Model selector" aria-expanded={open} onClick={() => { if (open) close(); else invoke(); }}>
+		<ModelPickerPill disabled={disabled} aria-label={t("Model selector", "模型选择器")} aria-expanded={open} onClick={() => { if (open) close(); else invoke(); }}>
 			{value ? prettyModel(value.id) : "—"}
 		</ModelPickerPill>
 		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-model-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl">
@@ -67,6 +69,7 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 }
 
 export function PluginThinkingPicker({ model, value, onChange, disabled, onError, commandRef }: PluginThinkingPickerProps & Extra) {
+	const t = useT();
 	const { catalog } = useModelCatalog();
 	const levels = catalog?.models.find((entry) => entry.id === model?.id && entry.provider === model?.provider)?.supportedLevels ?? [];
 	const root = useRef<HTMLDivElement>(null);
@@ -92,11 +95,11 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 		return () => { off?.(); if (commandRef) commandRef.current = null; };
 	});
 	return <div ref={root} className="relative inline-flex" data-plugin-thinking-picker="">
-		<ModelPickerPill disabled={disabled || !model} aria-label="Thinking" aria-expanded={open} onClick={() => setOpen(!open)}>
+		<ModelPickerPill disabled={disabled || !model} aria-label={t("Thinking", "思考强度")} aria-expanded={open} onClick={() => setOpen(!open)}>
 			{value === undefined ? "—" : THINKING_LABEL[value] ?? value}
 		</ModelPickerPill>
 		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-thinking-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl">
-			<ThinkingMenuList levels={levels} effectiveLevel={value} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? "No thinking levels." : "Loading…"} />
+			<ThinkingMenuList levels={levels} effectiveLevel={value} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? t("No thinking levels.", "无可用思考挡位。") : t("Loading…", "加载中…")} />
 			{error && <div role="alert" className="text-destructive">{error}</div>}
 		</MenuShell>}
 	</div>;

@@ -2,9 +2,17 @@
 
 import type { ReactNode } from "react";
 import { CheckIcon, CircleX, XIcon } from "lucide-react";
+import { useLocale } from "@/components/i18n";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
 import { Hint } from "@/components/ui/hint";
+
+const STATUS_ZH: Record<"succeeded" | "failed" | "cancelled" | "interrupted", string> = {
+	succeeded: "成功",
+	failed: "失败",
+	cancelled: "已取消",
+	interrupted: "已中断",
+};
 
 /** Host presentation shared by persisted worker results and the plugin widget.
  * Rich bodies may replace the text, never the host identity/status. */
@@ -15,13 +23,15 @@ export function PluginWorkerResultSurface({ label, status, text, children, prese
 	children?: ReactNode;
 	presentation?: "collapsed" | "card" | "plain";
 }) {
+	const { locale } = useLocale();
 	const icon = status === "succeeded" ? <CheckIcon aria-hidden="true" className="size-3.5" />
 		: status === "failed" ? <XIcon aria-hidden="true" className="size-3.5 text-error" />
 			: <CircleX aria-hidden="true" className="size-3.5" />;
-	const tooltip = `${label}: ${status}`;
+	const statusText = locale === "zh" ? STATUS_ZH[status] : status;
+	const tooltip = `${label}: ${statusText}`;
 	const heading = <>
 		<span className="font-medium tracking-wide text-foreground">{label}</span>
-		<span className="sr-only"> {status}</span>
+		<span className="sr-only"> {statusText}</span>
 	</>;
 	const body = children ?? <div className="text-sm [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"><MessageResponse>{text}</MessageResponse></div>;
 	if (presentation === "card") return (

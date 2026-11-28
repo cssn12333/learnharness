@@ -1,6 +1,7 @@
 "use client";
 
 import { transcriptMath } from "@/components/transcript-math";
+import { useT } from "@/components/i18n";
 import { Button } from "@/components/ui/button";
 import {
   ButtonGroup,
@@ -267,11 +268,12 @@ export const MessageBranchPrevious = ({
   children,
   ...props
 }: MessageBranchPreviousProps) => {
+  const t = useT();
   const { goToPrevious, totalBranches } = useMessageBranch();
 
   return (
     <Button
-      aria-label="Previous branch"
+      aria-label={t("Previous branch", "上一分支")}
       disabled={totalBranches <= 1}
       onClick={goToPrevious}
       size="icon-sm"
@@ -290,11 +292,12 @@ export const MessageBranchNext = ({
   children,
   ...props
 }: MessageBranchNextProps) => {
+  const t = useT();
   const { goToNext, totalBranches } = useMessageBranch();
 
   return (
     <Button
-      aria-label="Next branch"
+      aria-label={t("Next branch", "下一分支")}
       disabled={totalBranches <= 1}
       onClick={goToNext}
       size="icon-sm"

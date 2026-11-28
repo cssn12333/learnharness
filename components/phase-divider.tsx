@@ -1,3 +1,6 @@
+"use client";
+
+import { useLocale } from "@/components/i18n";
 import type { Phase3 } from "@/src/core";
 
 /**
@@ -31,6 +34,12 @@ const CHIP_LABEL: Record<Phase3, string> = {
 	teach: "Teaching",
 };
 
+const CHIP_LABEL_ZH: Record<Phase3, string> = {
+	probe: "探测中",
+	plan: "规划中",
+	teach: "教学中",
+};
+
 /** The header label: the phase as a quiet flat tag (owner,
  *  extraction-UX redesign 2026-09-24 — the UN-PILL round): no border, no
  *  pill chrome, no padding — the Plan chip is the only button-shaped thing
@@ -39,6 +48,8 @@ const CHIP_LABEL: Record<Phase3, string> = {
  *  at all, so it is part of the drag surface instead of a carved-out
  *  target. */
 export function PhaseChip({ phase }: { phase: Phase3 }) {
+	const { locale } = useLocale();
+	const labels = locale === "zh" ? CHIP_LABEL_ZH : CHIP_LABEL;
 	return (
 		<span
 			data-testid="phase-chip"
@@ -46,7 +57,7 @@ export function PhaseChip({ phase }: { phase: Phase3 }) {
 			aria-hidden="true"
 			className="pointer-events-none flex shrink-0 select-none items-center text-xs font-medium uppercase tracking-wide text-muted-foreground"
 		>
-			{CHIP_LABEL[phase]}
+			{labels[phase]}
 		</span>
 	);
 }
@@ -60,11 +71,15 @@ export function PhaseChip({ phase }: { phase: Phase3 }) {
  * after the start).
  */
 export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: number }) {
+	const { locale } = useLocale();
 	if (phase === "probe") return null;
+	const labels = locale === "zh" ? CHIP_LABEL_ZH : CHIP_LABEL;
 	const label =
 		phase === "plan" && nodeCount
-			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
-			: CHIP_LABEL[phase];
+			? locale === "zh"
+				? `规划 · ${nodeCount} 个节点`
+				: `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
+			: labels[phase];
 	return (
 		<div className="my-4 flex w-full items-center gap-3" data-testid={`phase-divider-${phase}`}>
 			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />

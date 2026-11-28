@@ -505,6 +505,19 @@ function automaticUpdatesEnabled() {
 	}
 }
 
+function readUiLocale() {
+	try {
+		const dir = serverDataDir({
+			devUrl: process.env.LH_DEV_URL, env: process.env,
+			packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
+		});
+		const settings = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8"));
+		return settings?.general?.language === "zh" ? "zh" : "en";
+	} catch {
+		return "en";
+	}
+}
+
 function checkForUpdates({ manual = false } = {}) {
 	if (!autoUpdater) return;
 	if (!manual && !automaticUpdatesEnabled()) {
@@ -614,52 +627,64 @@ function applyZoom(win, factor) {
 
 /** macOS needs an application menu with the Edit roles — without one,
  *  Cmd+C/V/A do nothing in the renderer. Everything else stays minimal. */
-function installMenu() {
+function installMenu(locale = readUiLocale()) {
+	const zh = locale === "zh";
 	const template = [
 		{
 			label: app.name,
 			submenu: [
-				{ role: "about" },
+				{ role: "about", ...(zh ? { label: `关于 ${app.name}` } : {}) },
 				// Manual checks report their result in Settings → General.
-				{ label: "Check for Updates…", click: () => checkForUpdatesFromMenu() },
+				{ label: zh ? "检查更新…" : "Check for Updates…", click: () => checkForUpdatesFromMenu() },
 				{ type: "separator" },
-				{ role: "hide" },
-				{ role: "hideOthers" },
+				{ role: "hide", ...(zh ? { label: `隐藏 ${app.name}` } : {}) },
+				{ role: "hideOthers", ...(zh ? { label: "隐藏其他应用" } : {}) },
 				{ type: "separator" },
-				{ role: "quit" },
+				{ role: "quit", ...(zh ? { label: `退出 ${app.name}` } : {}) },
 			],
 		},
-		{ label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
 		{
-			label: "View",
+			label: zh ? "编辑" : "Edit",
 			submenu: [
-				{ role: "reload" },
-				{ role: "toggleDevTools" },
+				{ role: "undo", ...(zh ? { label: "撤销" } : {}) },
+				{ role: "redo", ...(zh ? { label: "重做" } : {}) },
+				{ type: "separator" },
+				{ role: "cut", ...(zh ? { label: "剪切" } : {}) },
+				{ role: "copy", ...(zh ? { label: "复制" } : {}) },
+				{ role: "paste", ...(zh ? { label: "粘贴" } : {}) },
+				{ role: "selectAll", ...(zh ? { label: "全选" } : {}) },
+			],
+		},
+		{
+			label: zh ? "视图" : "View",
+			submenu: [
+				{ role: "reload", ...(zh ? { label: "重新加载" } : {}) },
+				{ role: "toggleDevTools", ...(zh ? { label: "开发者工具" } : {}) },
 				{ type: "separator" },
 				// OWNED zoom (see applyZoom): the roles change zoomLevel
 				// silently; these broadcast the factor and re-seat the
 				// traffic lights. The renderer's --lh-zoom depends on
 				// hearing every change.
 				{
-					label: "Actual Size",
+					label: zh ? "实际大小" : "Actual Size",
 					accelerator: "CommandOrControl+0",
 					click: () => applyZoom(BrowserWindow.getAllWindows()[0], 1),
 				},
 				{
-					label: "Zoom In",
+					label: zh ? "放大" : "Zoom In",
 					accelerator: "CommandOrControl+Plus",
 					click: () => zoomStep(BrowserWindow.getAllWindows()[0], +1),
 				},
 				{
-					label: "Zoom Out",
+					label: zh ? "缩小" : "Zoom Out",
 					accelerator: "CommandOrControl+-",
 					click: () => zoomStep(BrowserWindow.getAllWindows()[0], -1),
 				},
 				{ type: "separator" },
-				{ role: "togglefullscreen" },
+				{ role: "togglefullscreen", ...(zh ? { label: "切换全屏" } : {}) },
 			],
 		},
-		{ role: "windowMenu" },
+		{ role: "windowMenu", ...(zh ? { label: "窗口" } : {}) },
 	];
 	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -818,6 +843,10 @@ async function main() {
 		appearance = normalizeAppearance(next);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+	});
+	ipcMain.on("lh:locale", (event, next) => {
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
+		installMenu(next === "zh" ? "zh" : "en");
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {

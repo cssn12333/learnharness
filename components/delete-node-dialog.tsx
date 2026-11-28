@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
+import { useLocale } from "@/components/i18n";
 
 /** The 409 extraction_running line (owner phrasing, node interlude):
  *  the server's error names the extraction; the ACTIVITY DOCK is the
@@ -48,17 +49,18 @@ export function DeleteNodeBody({
 	onRun: () => void;
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
+	const { locale, t } = useLocale();
 	const frame = (
 		<div
 			role="dialog"
 			aria-modal="true"
-			aria-label="Delete node"
+			aria-label={t("Delete node", "删除节点")}
 			data-testid="delete-node-dialog"
 			onClick={(e) => e.stopPropagation()}
 			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
 		>
 			<h2 className="text-sm font-semibold text-destructive">
-				{folders.length > 0 ? (nodes.length > 0 ? "Delete nodes and remove empty folders?" : "Remove empty folders?") : nodes.length === 1 ? "Delete node?" : `Delete ${nodes.length} nodes?`}
+				{folders.length > 0 ? (nodes.length > 0 ? t("Delete nodes and remove empty folders?", "确认删除节点并移除空文件夹？") : t("Remove empty folders?", "确认移除空文件夹？")) : nodes.length === 1 ? t("Delete node?", "确认删除该节点？") : t(`Delete ${nodes.length} nodes?`, `确认删除这 ${nodes.length} 个节点？`)}
 			</h2>
 			{/* The node name(s) below the title in JetBrains Mono (owner,
 			    2026-09-24): the name is the payload — mono suits it, and
@@ -77,18 +79,18 @@ export function DeleteNodeBody({
 				) : (
 					<code data-testid="node-names-code" className="font-mono text-sm text-foreground">
 						{nodes.slice(0, 8).map((n) => n.name).join(", ")}
-						{nodes.length > 8 ? `, and ${nodes.length - 8} more` : ""}
+						{nodes.length > 8 ? (locale === "zh" ? ` 等共 ${nodes.length - 8} 个更多节点` : `, and ${nodes.length - 8} more`) : ""}
 					</code>
 				)}
 			</div>
-			{folders.length > 0 && <p className="mt-2 text-sm" data-testid="folder-removal-names">Empty folders: {folders.map((f) => f.name).join(", ")}</p>}
+			{folders.length > 0 && <p className="mt-2 text-sm" data-testid="folder-removal-names">{t("Empty folders:", "空文件夹：")} {folders.map((f) => f.name).join(", ")}</p>}
 			{nodes.length > 0 && <p className="mt-2 text-sm text-muted-foreground" data-testid="node-permanence-line">
 				{nodes.length === 1
-					? "This permanently deletes the node — this cannot be undone."
-					: `This permanently deletes all ${nodes.length} nodes — this cannot be undone.`}
+					? t("This permanently deletes the node — this cannot be undone.", "此操作将永久删除该节点，且无法撤销。")
+					: t(`This permanently deletes all ${nodes.length} nodes — this cannot be undone.`, `此操作将永久删除全部 ${nodes.length} 个节点，且无法撤销。`)}
 			</p>}
 			<p className="mt-2 text-xs text-muted-foreground" data-testid="folder-removal-explanation">
-				{folders.length > 0 ? "Only the named empty folders are removed. " : ""}Sessions, imported source records, and non-empty folders are kept.
+				{folders.length > 0 ? t("Only the named empty folders are removed. ", "仅会移除所列的空文件夹。") : ""}{t("Sessions, imported source records, and non-empty folders are kept.", "已有会话、导入记录及非空文件夹都会保留。")}
 			</p>
 			{failure && (
 				<div
@@ -97,7 +99,7 @@ export function DeleteNodeBody({
 					className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs"
 				>
 					<span className="text-foreground">
-						{failure.code === "extraction_running" ? EXTRACTION_RETRY_LINE : failure.error}
+						{failure.code === "extraction_running" ? t(EXTRACTION_RETRY_LINE, "知识提取任务正在运行，请待左侧后台任务结束后重试。") : failure.error}
 					</span>
 					<button
 						type="button"
@@ -106,7 +108,7 @@ export function DeleteNodeBody({
 						disabled={busy}
 						className="ml-3 text-xs text-foreground underline-offset-2 hover:underline disabled:opacity-40"
 					>
-						Try again
+						{t("Try again", "重试")}
 					</button>
 				</div>
 			)}
@@ -118,7 +120,7 @@ export function DeleteNodeBody({
 					disabled={busy}
 					className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
 				>
-					Cancel
+					{t("Cancel", "取消")}
 				</button>
 				<button
 					type="button"
@@ -130,7 +132,7 @@ export function DeleteNodeBody({
 					// refusal banner): border + text, fill on hover.
 					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
-					{busy ? "Deleting…" : "Delete"}
+					{busy ? t("Deleting…", "删除中…") : t("Delete", "删除")}
 				</button>
 			</div>
 		</div>

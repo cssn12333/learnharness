@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
-import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
+import { useLocale } from "@/components/i18n";
+import type { ChatDeleteMode, ChatListItem, FolderDeletionScope, UiLocale } from "@/src/core";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
  *  the delete-nodes option's body in the two-button design): the
@@ -35,7 +36,26 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 /** The folder Delete's wording (owner, 2026-11-18): the session dialog's
  *  shape, plural, saying what goes and where notes move. */
-export function folderDeleteCopy(input: { sessions: number; subfolders: number; notes: number; parentName: string | null }): DeleteDialogCopy {
+export function folderDeleteCopy(input: { sessions: number; subfolders: number; notes: number; parentName: string | null }, locale: UiLocale = "en"): DeleteDialogCopy {
+	if (locale === "zh") {
+		const what = [
+			`${input.sessions} 个会话`,
+			...(input.subfolders ? [`${input.subfolders} 个子文件夹`] : []),
+		].join("与 ");
+		const notes = input.notes
+			? `其中的 ${input.notes} 份导入笔记文件将移至${input.parentName === null ? "根目录" : `“${input.parentName}”`}。`
+			: "";
+		return {
+			label: "删除文件夹",
+			testid: "delete-folder-dialog",
+			heading: "确认删除该文件夹？",
+			body: `此操作将永久删除该文件夹及其中的 ${what}（包括会话消息、后台任务及提取记录）。除非勾选下方选项，否则已添加到知识图谱的内容仍会保留。${notes}此操作不可撤销。`,
+			traces: {
+				title: "同时删除这些会话在图谱中的痕迹",
+				body: "这些会话添加的知识点、关联与事件也将从图谱中移除；被其他会话或导入笔记覆盖的知识点会保留，仅由这些会话创建的知识点将被完全删除。",
+			},
+		};
+	}
 	const what = [count(input.sessions, "session", "sessions"), ...(input.subfolders ? [count(input.subfolders, "subfolder", "subfolders")] : [])].join(" and ");
 	const notes = input.notes
 		? ` ${count(input.notes, "imported notes file", "imported notes files")} inside ${input.notes === 1 ? "moves" : "move"} to ${input.parentName === null ? "the top level" : `“${input.parentName}”`}.`
@@ -172,16 +192,30 @@ export function DeleteSessionBody({
 	/** The wording; the folder Delete reuses this exact surface. */
 	copy?: DeleteDialogCopy;
 }) {
+	const { locale, t } = useLocale();
+	const effectiveCopy: DeleteDialogCopy =
+		locale === "zh" && copy === SESSION_DELETE_COPY
+			? {
+				label: "删除会话",
+				testid: "delete-session-dialog",
+				heading: "确认删除该会话？",
+				body: "此操作将永久删除该会话及其所有消息、后台任务与提取记录；除非勾选下方选项，否则已添加到知识图谱的内容仍会保留。此操作不可撤销。",
+				traces: {
+					title: "同时删除其在图谱中的痕迹",
+					body: "该会话添加的知识点、关联与事件也将从图谱中移除；被其他会话或导入笔记覆盖的知识点会保留，仅由该会话创建的知识点将被完全删除。",
+				},
+			}
+			: copy;
 	const frame = (
 		<div
 			role="dialog"
 			aria-modal="true"
-			aria-label={copy.label}
-			data-testid={copy.testid}
+			aria-label={effectiveCopy.label}
+			data-testid={effectiveCopy.testid}
 			onClick={(e) => e.stopPropagation()}
 			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
 		>
-			<h2 className="text-sm font-semibold text-destructive">{copy.heading}</h2>
+			<h2 className="text-sm font-semibold text-destructive">{effectiveCopy.heading}</h2>
 			{/* The session name below the title in JetBrains Mono (owner,
 			    2026-09-24): no code-block chrome — the font already says
 			    code. Owner, 2026-10-13 polish: normal text-sm size (was
@@ -192,7 +226,7 @@ export function DeleteSessionBody({
 					{chat.title}
 				</code>
 			</div>
-			<p className="mt-2 text-sm text-muted-foreground">{copy.body}</p>
+			<p className="mt-2 text-sm text-muted-foreground">{effectiveCopy.body}</p>
 			<label
 				data-testid={TRACES_COPY.testid}
 				className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 px-4 py-3"
@@ -206,8 +240,8 @@ export function DeleteSessionBody({
 					className="mt-0.5 size-4 shrink-0 accent-primary"
 				/>
 				<span className="min-w-0">
-					<span className="block text-sm text-foreground">{copy.traces.title}</span>
-					<span className="mt-1 block text-xs text-muted-foreground">{copy.traces.body}</span>
+					<span className="block text-sm text-foreground">{effectiveCopy.traces.title}</span>
+					<span className="mt-1 block text-xs text-muted-foreground">{effectiveCopy.traces.body}</span>
 				</span>
 			</label>
 			{failure && (
@@ -224,7 +258,7 @@ export function DeleteSessionBody({
 						disabled={busy}
 						className="ml-3 text-xs text-foreground underline-offset-2 hover:underline disabled:opacity-40"
 					>
-						Try again
+						{t("Try again", "重试")}
 					</button>
 				</div>
 			)}
@@ -239,7 +273,7 @@ export function DeleteSessionBody({
 					disabled={busy}
 					className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
 				>
-					Cancel
+					{t("Cancel", "取消")}
 				</button>
 				<button
 					type="button"
@@ -248,7 +282,7 @@ export function DeleteSessionBody({
 					disabled={busy}
 					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
-					{busy ? "Deleting…" : "Delete"}
+					{busy ? t("Deleting…", "删除中…") : t("Delete", "删除")}
 				</button>
 			</div>
 		</div>

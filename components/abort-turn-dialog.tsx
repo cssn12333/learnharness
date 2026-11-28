@@ -3,6 +3,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
+import { useLocale } from "@/components/i18n";
 
 /**
  * The ESC-abort guard (owner, 2026-10-02): the global Esc → abort chain
@@ -45,6 +46,24 @@ const COPY: Record<AbortMode, { title: string; line: string; action: string }> =
 	},
 };
 
+const COPY_ZH: Record<AbortMode, { title: string; line: string; action: string }> = {
+	turn: {
+		title: "中止本轮回答？",
+		line: "已生成的部分回答将保留在对话记录中。",
+		action: "中止",
+	},
+	question: {
+		title: "跳过此问题？",
+		line: "将跳过此题，老师会继续讲解。",
+		action: "跳过",
+	},
+	problem: {
+		title: "放弃此练习题？",
+		line: "将丢弃此题，不会显示参考解答。",
+		action: "放弃",
+	},
+};
+
 /** The dialog's pure body — exported for SSR pins (the delete-node
  * pattern). The wrapper owns effects + the portal. */
 export function AbortTurnBody({
@@ -63,7 +82,8 @@ export function AbortTurnBody({
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
 	const backdropDismiss = useBackdropDismiss(onClose);
-	const copy = COPY[mode];
+	const { locale, t } = useLocale();
+	const copy = (locale === "zh" ? COPY_ZH : COPY)[mode];
 	const frame = (
 			<div
 				className="mx-4 w-full max-w-sm rounded-xl border bg-card p-5 shadow-lg"
@@ -74,7 +94,7 @@ export function AbortTurnBody({
 				</h2>
 				<p className="mt-1.5 text-xs text-muted-foreground" data-testid="abort-turn-line">
 					{copy.line}
-					{busy && mode !== "turn" ? " The working turn stops too." : ""}
+					{busy && mode !== "turn" ? t(" The working turn stops too.", " 正在进行的回答也会停止。") : ""}
 				</p>
 				<div className="mt-4 flex justify-end gap-2">
 					<button
@@ -83,7 +103,7 @@ export function AbortTurnBody({
 						onClick={onClose}
 						className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
 					>
-						Cancel
+						{t("Cancel", "取消")}
 					</button>
 					<button
 						type="button"
@@ -115,9 +135,11 @@ export function AbortTurnDialog({
 	onConfirm: (mode: AbortMode) => void;
 	busy?: boolean;
 }) {
+	const { locale } = useLocale();
 	if (mode === null) return null;
+	const copy = (locale === "zh" ? COPY_ZH : COPY)[mode];
 	return <AbortTurnBody mode={mode} onClose={onClose} onConfirm={() => onConfirm(mode)} busy={busy}
-		renderFrame={(frame) => <HostDialog open frame={frame} aria-label={COPY[mode].title}
+		renderFrame={(frame) => <HostDialog open frame={frame} aria-label={copy.title}
 			onClose={() => { onClose(); return "closed"; }}
 			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm", "data-testid": "abort-turn-dialog" }}>
 			{frame.props.children}
