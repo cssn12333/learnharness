@@ -16,9 +16,10 @@
   <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
 </p>
 
-> **中英双语社区版 (Bilingual zh/en Fork)** — 基于 [`amosblomqvist/learnharness`](https://github.com/amosblomqvist/learnharness) (`v0.7.0`)，继续遵循 `AGPL-3.0-only` 协议。
+> **中英双语社区版 (Bilingual zh/en Fork)** — 基于 [`amosblomqvist/learnharness`](https://github.com/amosblomqvist/learnharness) (`v0.7.0`) 修改（最近修改日期：`2026-12-01`），继续完整保留上游版权说明并遵循 [`AGPL-3.0-only`](LICENSE) 协议开源。
+> - **Fork 新增与改动**：中英双语界面切换（**设置 → 通用 → 界面语言** 或侧边栏底部 `中文 / EN`）、可选中英混排讲题开关（**设置 → Agent → Tools**）、课程目录 `学习笔记/` 自动与顶部栏一键保存、跨对话与往期笔记阅读衔接，以及测验/讲题公式中单位控制空格渲染修复。
 > - **Windows 安装包下载**：前往 [Releases 页面](https://github.com/cssn12333/learnharness/releases/latest) 获取 `LearnHarness-0.7.0-x64-setup.exe`。
-> - **实时切换语言**：在 **设置 → 通用 → 界面语言** 或侧边栏底部快捷按钮 `中文 / EN` 一键切换（教学提示词、测验题与知识图谱内容保持上游原版不变）。
+> - **上游提示词原则**：中文 UI 翻译与学习辅助能力不改变上游核心教学架构与系统提示词主体。
 
 LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
 
