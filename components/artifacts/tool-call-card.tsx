@@ -41,6 +41,16 @@ function headlineArg(tool: string, input: unknown): string {
 	if (tool === "list_propositions" && typeof inp.session === "string" && inp.session.length > 0) {
 		return inp.session;
 	}
+	if (tool === "save_lesson_note") {
+		if (typeof inp.filename === "string" && inp.filename.length > 0) return inp.filename;
+		if (typeof inp.title === "string" && inp.title.length > 0) return inp.title;
+	}
+	if (tool === "read_past_chat" && typeof inp.chatId === "string" && inp.chatId.length > 0) {
+		return inp.chatId;
+	}
+	if (tool === "list_past_chats" && typeof inp.query === "string" && inp.query.length > 0) {
+		return inp.query;
+	}
 	return "";
 }
 

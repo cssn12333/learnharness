@@ -19,6 +19,8 @@ import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type Visua
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
 import { proberGraphTools } from "./tools/graph.ts";
+import { pastChatTools, type PastChatsToolContext } from "./tools/past-chats.ts";
+import { saveLessonNoteTool, type StudyNotesToolContext } from "./tools/study-notes.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
@@ -275,6 +277,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	/** Clean cross-session transcript reader (wired in chat-handler; absent keeps test snapshots minimal). */
+	pastChats?: PastChatsToolContext;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -338,6 +342,7 @@ export function createProberTools(
 				...(ctx.graphStore
 					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
 					: {}),
+				...(ctx.pastChats ? pastChatTools(ctx.pastChats) : {}),
 				...done,
 			},
 				withoutMechanics(enabled),
@@ -399,6 +404,10 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Optional course study-note writer (wired in chat-handler). */
+	studyNotes?: StudyNotesToolContext;
+	/** Optional cross-session transcript reader (wired in chat-handler). */
+	pastChats?: PastChatsToolContext;
 }
 
 /**
@@ -461,6 +470,8 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...(ctx.studyNotes ? { save_lesson_note: saveLessonNoteTool(ctx.studyNotes) } : {}),
+			...(ctx.pastChats ? pastChatTools(ctx.pastChats) : {}),
 		},
 		withoutMechanics(enabled),
 		),

@@ -1,8 +1,12 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import {
+	BILINGUAL_TEACHING_RULE,
+	PAST_CHATS_DISCOVERY_RULE,
+	STUDY_NOTES_AUTO_SAVE_RULE,
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
+	priorCourseNotesInstruction,
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
@@ -41,11 +45,14 @@ import { preparePluginProblemSubmission, requirePluginProblemTarget, type Proble
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
+	bilingualTeachingEnabled,
 	extractionEnabled,
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
+import { placementOf } from "../core/source-organization.ts";
+import { discoverCourseNotesForChat, writeLessonNote } from "./study-notes.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
@@ -726,6 +733,35 @@ export async function handleChatInput(
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 	};
+	const org = stores.sourceOrganizationStore.read();
+	const folderNameForChat = (targetChatId: string): string | undefined => {
+		const placed = placementOf(org, targetChatId);
+		if (!placed?.folderId) return undefined;
+		return org.folders.find((f) => f.id === placed.folderId)?.name;
+	};
+	const pastChats = {
+		currentChatId: chatId,
+		chatStore: stores.chatStore,
+		folderNameForChat,
+	};
+	const studyNotes = {
+		saveNote: async (noteInput: Parameters<typeof writeLessonNote>[1]) => writeLessonNote(chatId, noteInput),
+	};
+	const extraInstructions: string[] = [];
+	if (bilingualTeachingEnabled(effective)) {
+		extraInstructions.push(BILINGUAL_TEACHING_RULE);
+	}
+	const priorNotes = discoverCourseNotesForChat(chatId);
+	if (priorNotes.length > 0) {
+		extraInstructions.push(priorCourseNotesInstruction(priorNotes));
+	}
+	extraInstructions.push(PAST_CHATS_DISCOVERY_RULE);
+	if (teaching || record.kind === "practice") {
+		extraInstructions.push(STUDY_NOTES_AUTO_SAVE_RULE);
+	}
+	if (extraInstructions.length > 0) {
+		agentOpts.extraInstructions = extraInstructions;
+	}
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
 	// split, no plan/question/job tools; the whole registry is
@@ -754,6 +790,8 @@ export async function handleChatInput(
 							searchAvailable,
 						},
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						pastChats,
+						studyNotes,
 					},
 					agentOpts,
 				)
@@ -767,6 +805,8 @@ export async function handleChatInput(
 						// The registry drop's signal (2026-09-20): no live engine
 						// = no research tool in the teacher's registry.
 						searchAvailable,
+						pastChats,
+						studyNotes,
 					},
 					agentOpts,
 				)
@@ -785,6 +825,7 @@ export async function handleChatInput(
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
 						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						pastChats,
 					},
 					agentOpts,
 				);

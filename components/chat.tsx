@@ -70,8 +70,8 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
-import type { PlanBlockData } from "@/src/core";
+import { ArrowRightIcon, CheckIcon, DumbbellIcon, MessageCircleQuestionIcon, NotebookPenIcon, WaypointsIcon } from "lucide-react";
+import type { PlanBlockData, StudyNoteSaveResult, StudyNoteStatus } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
@@ -372,6 +372,49 @@ export function Chat({
 	// the composer, shows the pre-first-chunk shimmer, and drives the 1500ms
 	// record poll that adopts at settle if the stream can't attach.
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
+	const [noteStatus, setNoteStatus] = useState<StudyNoteStatus | null>(null);
+	const [savingNote, setSavingNote] = useState(false);
+	const [noteFeedback, setNoteFeedback] = useState<{ kind: "saved"; path: string } | { kind: "error"; error: string } | null>(null);
+	const refreshNoteStatus = useCallback(async () => {
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/note`, { cache: "no-store" });
+			if (!res.ok) return;
+			const body = (await res.json()) as StudyNoteStatus;
+			setNoteStatus(body);
+		} catch { /* best-effort status */ }
+	}, [chatId]);
+	useEffect(() => {
+		void refreshNoteStatus();
+	}, [refreshNoteStatus]);
+	useServerEvent("record-changed", (event) => {
+		if ((event as { chatId?: unknown })?.chatId === chatId) void refreshNoteStatus();
+	});
+	const handleSaveNote = useCallback(async () => {
+		if (savingNote) return;
+		setSavingNote(true);
+		setNoteFeedback(null);
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/note`, {
+				method: "POST",
+			});
+			const body = (await res.json().catch(() => ({}))) as Partial<StudyNoteSaveResult> & { error?: string };
+			if (!res.ok || !body.ok || !body.filePath) {
+				setNoteFeedback({ kind: "error", error: body.error ?? `Save failed (${res.status})` });
+				return;
+			}
+			setNoteFeedback({ kind: "saved", path: body.filePath });
+			setNoteStatus((prev) => ({
+				targetDir: body.dir ?? prev?.targetDir ?? "",
+				isCourseFolder: body.isCourseFolder ?? prev?.isCourseFolder ?? false,
+				existingNotePath: body.filePath!,
+				priorNotesCount: prev?.priorNotesCount ?? 0,
+			}));
+		} catch {
+			setNoteFeedback({ kind: "error", error: "Network error while saving note." });
+		} finally {
+			setSavingNote(false);
+		}
+	}, [chatId, savingNote]);
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -1717,6 +1760,51 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
+					{messages.some((m) => m.role === "assistant") && (() => {
+						const hasSavedNote = Boolean(noteStatus?.existingNotePath);
+						const hintLabel = noteFeedback?.kind === "error"
+							? noteFeedback.error
+							: noteFeedback?.kind === "saved"
+								? t(`Saved to ${noteFeedback.path}`, `已保存到 ${noteFeedback.path}`)
+								: hasSavedNote
+									? t(`Update note (${noteStatus!.existingNotePath})`, `更新笔记（${noteStatus!.existingNotePath}）`)
+									: noteStatus?.targetDir
+										? t(`Save lesson note to ${noteStatus.targetDir}`, `保存本节笔记到 ${noteStatus.targetDir}`)
+										: t("Save lesson note", "保存本节学习笔记");
+						const label = savingNote
+							? t("Saving…", "保存中…")
+							: noteFeedback?.kind === "saved"
+								? t("Saved", "已保存")
+								: hasSavedNote
+									? t("Update note", "更新笔记")
+									: t("Save note", "保存笔记");
+						return (
+							<Hint label={hintLabel} side="bottom">
+								<button
+									type="button"
+									data-testid="save-note-button"
+									disabled={savingNote || busy}
+									onClick={(e) => {
+										blurAfterPointerClick(e);
+										void handleSaveNote();
+									}}
+									className={cn(
+										"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium tracking-wide transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+										noteFeedback?.kind === "error"
+											? "border-destructive/60 text-destructive"
+											: noteFeedback?.kind === "saved"
+												? "border-primary/60 text-primary"
+												: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+									)}
+								>
+									{noteFeedback?.kind === "saved"
+										? <CheckIcon className="size-3.5 text-primary" aria-hidden />
+										: <NotebookPenIcon className="size-3.5 text-primary" aria-hidden />}
+									{label}
+								</button>
+							</Hint>
+						);
+					})()}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}

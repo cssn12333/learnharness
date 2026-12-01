@@ -53,4 +53,7 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// discipline (their results are pre-formatted strings too).
 	list_sessions: ToolCallCard,
 	list_propositions: ToolCallCard,
+	save_lesson_note: ToolCallCard,
+	list_past_chats: ToolCallCard,
+	read_past_chat: ToolCallCard,
 };

@@ -88,6 +88,8 @@ export interface EffectiveSettings {
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
+		/** Bilingual Chinese explanation + verbatim English terms toggle. */
+		bilingualTeaching: { enabled?: boolean };
 	};
 	/** The resolved strong/cheap/vision slots: each tier's concrete model or
 	 *  NULL when the tier holds no model (no factory floor — BYOK all the
@@ -209,6 +211,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			prompts: agent.prompts ?? {},
 			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
+			bilingualTeaching: agent.bilingualTeaching ?? {},
 		},
 		models: {
 			strong: resolveSlot(modelsSection.strong),
@@ -290,6 +293,18 @@ export function graphToolsEnabled(effective: {
 	agent: { graphTools: { enabled?: boolean } };
 }): boolean {
 	return effective.graph.enabled && (effective.agent.graphTools.enabled ?? true);
+}
+
+/** Whether Chinese explanation + verbatim English terminology instructions apply.
+ *  Explicit toggle wins; absent defaults ON when UI language is "zh" and OFF otherwise. */
+export function bilingualTeachingEnabled(effective: {
+	general: { language: "en" | "zh" };
+	agent: { bilingualTeaching: { enabled?: boolean } };
+}): boolean {
+	if (effective.agent.bilingualTeaching.enabled !== undefined) {
+		return effective.agent.bilingualTeaching.enabled;
+	}
+	return effective.general.language === "zh";
 }
 
 

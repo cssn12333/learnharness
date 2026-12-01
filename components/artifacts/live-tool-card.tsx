@@ -39,6 +39,10 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 	if (typeof inp.path === "string" && inp.path) arg = inp.path;
 	else if (typeof inp.pattern === "string" && inp.pattern) arg = inp.pattern;
 	else if (typeof inp.session === "string" && inp.session) arg = inp.session;
+	else if (tool === "save_lesson_note" && typeof inp.filename === "string" && inp.filename) arg = inp.filename;
+	else if (tool === "save_lesson_note" && typeof inp.title === "string" && inp.title) arg = inp.title;
+	else if (tool === "read_past_chat" && typeof inp.chatId === "string" && inp.chatId) arg = inp.chatId;
+	else if (tool === "list_past_chats" && typeof inp.query === "string" && inp.query) arg = inp.query;
 
 	const hasInput = p.input != null && Object.keys(inp).length > 0;
 

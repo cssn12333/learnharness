@@ -379,6 +379,9 @@ export interface AgentSettings {
 	 *  tool-toggles map. Absent = enabled (the toggle discipline); the
 	 *  effective gate composes graph.enabled AND this switch. */
 	graphTools?: { enabled?: boolean };
+	/** Bilingual Chinese explanation + verbatim English terms toggle.
+	 *  Absent resolves to enabled in Chinese UI and disabled in English UI. */
+	bilingualTeaching?: { enabled?: boolean };
 	/** System-prompt override SWITCHES keyed by segment path (absent key =
 	 *  off). Switch-on requires the override file to exist (enforced by the
 	 *  route); the switch is explicit so users keep a file on disk but run
@@ -796,6 +799,11 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		const enabled = (raw.graphTools as Record<string, unknown>).enabled;
 		if (enabled === undefined) out.graphTools = {};
 		else if (typeof enabled === "boolean") out.graphTools = { enabled };
+	}
+	if (raw.bilingualTeaching !== null && typeof raw.bilingualTeaching === "object" && !Array.isArray(raw.bilingualTeaching)) {
+		const enabled = (raw.bilingualTeaching as Record<string, unknown>).enabled;
+		if (enabled === undefined) out.bilingualTeaching = {};
+		else if (typeof enabled === "boolean") out.bilingualTeaching = { enabled };
 	}
 	// Never drop a malformed access policy into the unrestricted default.
 	// The strict store reader separately reports its configuration error;

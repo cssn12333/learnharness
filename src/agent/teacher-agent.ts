@@ -60,8 +60,44 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude",
+	"save_lesson_note", "list_past_chats", "read_past_chat",
+	sendToUserTool.name,
 ] as const);
+
+export const BILINGUAL_TEACHING_RULE = [
+	"## Language & Mixed Terminology Preference (Chinese Explanation + English Terms)",
+	"- Write explanations, reasoning steps, hints, feedback, and check-in questions in natural **Simplified Chinese (简体中文)**.",
+	"- Keep **English technical terms, mathematical/code symbols, theorem names, and original slide/exam wording** verbatim inline (for example: `固有模态 (natural mode)` or `$H(s)$` / `convolution`) instead of translating domain terms awkwardly into unfamiliar Chinese.",
+	"- When explaining an English problem or slide excerpt, briefly translate or unpack what the English sentence is asking in Chinese before walking through the reasoning step by step.",
+].join("\n");
+
+export const PAST_CHATS_DISCOVERY_RULE = [
+	"## Cross-Session Context",
+	"- When the learner refers to an earlier lecture/PPT session or wants continuity across sessions, use `list_past_chats` and `read_past_chat` to inspect clean Markdown summaries/transcripts of prior sessions (preferring sessions in the same folder), rather than asking the learner to paste old chats.",
+].join("\n");
+
+export const STUDY_NOTES_AUTO_SAVE_RULE = [
+	"## Saving Lesson Notes to the Course Folder",
+	"- You have `save_lesson_note`, which writes a clean Markdown study note into `<course folder>/学习笔记/` (or the app notes directory if no local file is attached).",
+	"- Automatically call `save_lesson_note` once all planned topics/nodes in this session are finished and checked, or whenever the learner indicates they have finished this PPT/session or explicitly asks to save notes.",
+	"- After saving, briefly tell the learner the exact saved `filePath`.",
+].join("\n");
+
+export function priorCourseNotesInstruction(
+	notes: readonly { filePath: string; name: string; updatedAt: string }[],
+): string {
+	const list = notes
+		.slice(0, 12)
+		.map((n) => `- \`${n.filePath}\` (${n.updatedAt.slice(0, 10)})`)
+		.join("\n");
+	return [
+		"## Prior Course Notes Detected",
+		"Existing study notes from earlier sessions were found in this course's `学习笔记` directory:",
+		list,
+		"Before probing or planning a new lesson/PPT, use `read` on the most relevant prior note file(s) so you know what the learner already mastered, what mistakes they made before, and how this PPT connects to previous lectures.",
+	].join("\n");
+}
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments
@@ -148,6 +184,8 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Server-supplied additive prompt sections (bilingual mode, course notes, etc.). */
+	extraInstructions?: readonly string[];
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -214,7 +252,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const composedPrompt = opts.promptSwitches
 		? composeInstructions(kind, opts.promptSwitches)
 		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const builtinBase = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const extra = (opts.extraInstructions ?? []).map((item) => item.trim()).filter(Boolean);
+	const builtinPrompt = extra.length > 0 ? [builtinBase, ...extra].join("\n\n---\n\n") : builtinBase;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [

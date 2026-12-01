@@ -233,6 +233,11 @@ export function composeGraphTools(agent: AgentSettings | undefined, on: boolean)
 	return { ...agent, graphTools: { enabled: on } };
 }
 
+/** Compose the bilingual Chinese explanation + verbatim English terms toggle. */
+export function composeBilingualTeaching(agent: AgentSettings | undefined, on: boolean): AgentSettings {
+	return { ...agent, bilingualTeaching: { enabled: on } };
+}
+
 /** Compose: one slot's model/thinking override. Empty model = absent
  *  override (Default — falls to the factory pin); empty thinking = the
  *  tier keeps its resolved thinking budget. Per-field independence, same
@@ -826,6 +831,21 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label={t("Bilingual teaching (ZH + EN terms)", "中英混排讲题（中文讲解 + 英文术语）")}
+					hint={t(
+						"Explain in Simplified Chinese while keeping English technical terms verbatim (defaults on in Chinese UI)",
+						"用简体中文讲题、追问与解析，同时保留课件与习题中的英文专业术语（中文界面默认开启）",
+					)}
+					testid="bilingual-teaching-row"
+				>
+					<Toggle
+						checked={agent?.bilingualTeaching?.enabled ?? (locale === "zh")}
+						label={t("bilingual teaching", "中英混排讲题")}
+						testid="toggle-bilingual-teaching"
+						onChange={(on) => onSectionChange(composeBilingualTeaching(agent, on))}
+					/>
+				</SettingsRow>
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).

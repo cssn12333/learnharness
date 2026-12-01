@@ -224,6 +224,14 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 		}
 		settings.graphTools = graphTools.enabled === undefined ? {} : { enabled: graphTools.enabled };
 	}
+	if (raw.bilingualTeaching !== undefined) {
+		const bilingualTeaching = asRecord(raw.bilingualTeaching);
+		if (!bilingualTeaching) return { ok: false, error: "bilingualTeaching must be an object" };
+		if (bilingualTeaching.enabled !== undefined && typeof bilingualTeaching.enabled !== "boolean") {
+			return { ok: false, error: "bilingualTeaching.enabled must be a boolean" };
+		}
+		settings.bilingualTeaching = bilingualTeaching.enabled === undefined ? {} : { enabled: bilingualTeaching.enabled };
+	}
 	if (raw.fileAccess !== undefined) {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		if (!parsed.ok) return parsed;
