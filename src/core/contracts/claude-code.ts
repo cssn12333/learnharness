@@ -1,10 +1,20 @@
 export const CLAUDE_CODE_PROVIDER = "claude-code";
 
+export interface ClaudeCodeAuthStatus {
+	loggedIn: boolean;
+	authMethod?: string;
+	email?: string;
+	subscriptionType?: string;
+	orgName?: string;
+	loginPending?: boolean;
+}
+
 /** Installation/version only. Never an authentication, quota, or billing verdict. */
 export interface ClaudeCodeStatus {
 	state: "not-found" | "meets-minimum" | "update-required" | "version-unchecked";
 	version: string | null;
 	minimumVersion: string;
+	auth?: ClaudeCodeAuthStatus;
 }
 
 // --permission-prompts none was added in 2.1.259. This is not an official
