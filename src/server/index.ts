@@ -63,6 +63,12 @@ export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse, claudeCodeAuthResponse } from "./claude-code.ts";
 export { geminiCliGetResponse, geminiCliPutResponse, geminiCliAuthResponse } from "./gemini-cli.ts";
+export {
+	piSessionMirrorGetResponse,
+	piSessionMirrorPutResponse,
+	piSessionMirrorPostResponse,
+	syncPiSessionMirrorOnBoot,
+} from "./pi-session-mirror.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

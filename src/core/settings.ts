@@ -534,6 +534,8 @@ export interface UserSettings {
 	claudeCode?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for Google Gemini CLI; absent/invalid is off. */
 	geminiCli?: { enabled?: boolean };
+	/** Mirror billed chats as append-only Pi session JSONL (~/.pi/agent/sessions/learnharness/) for CC Switch; absent defaults to enabled. */
+	piSessionMirror?: { enabled?: boolean };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -938,6 +940,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.geminiCli !== undefined) {
 		const raw = r.geminiCli;
 		out.geminiCli = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
+			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.piSessionMirror !== undefined) {
+		const raw = r.piSessionMirror;
+		out.piSessionMirror = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
 	}
