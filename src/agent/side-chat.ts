@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { normalizeContext, type AssistantMessage, type Message, type Usage } from "@earendil-works/pi-ai";
 import { backgroundCaptureStream, createBackgroundCapture } from "./background-capture.ts";
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
-import { GEMINI_CLI_PROVIDER } from "./gemini-cli/constants.ts";
+import { ANTIGRAVITY_CLI_PROVIDER } from "./antigravity-cli/constants.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import type { SideModelTurn } from "../core/side-chat.ts";
@@ -122,7 +122,7 @@ export async function streamSideAnswer(opts: {
 	// which a side question must never do.
 	const sessionId = opts.chatId
 		&& opts.engine.model.provider !== CLAUDE_CODE_PROVIDER
-		&& opts.engine.model.provider !== GEMINI_CLI_PROVIDER
+		&& opts.engine.model.provider !== ANTIGRAVITY_CLI_PROVIDER
 		? opts.chatId
 		: undefined;
 	try {

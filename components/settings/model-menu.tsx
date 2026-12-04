@@ -21,7 +21,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ModelCatalogEntry, UiLocale } from "@/src/core";
-import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, GEMINI_CLI_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
+import { ANTIGRAVITY_CLI_PROVIDER, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { trLocale, useLocale, useT } from "@/components/i18n";
 import { formatTokens } from "@/components/usage-format";
 import { SearchMenuList } from "./search-menu-list";
@@ -87,8 +87,8 @@ export function ModelMenuList({
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
 						<span className="truncate text-card-foreground">{m.name}</span>
-						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER || m.provider === GEMINI_CLI_PROVIDER ? t(`Billing is determined by your ${m.provider === GEMINI_CLI_PROVIDER ? "Gemini CLI" : "Claude Code"} configuration; LearnHarness does not estimate it.`, `费用由 ${m.provider === GEMINI_CLI_PROVIDER ? "Gemini CLI" : "Claude Code"} 配置决定，LearnHarness 不作估算。`) : subscriptionLabel(`${m.provider}:${m.id}`) ? t("Subscription connection", "订阅连接") : m.cost ? t("USD per 1M tokens in/out", "每百万 tokens 输入/输出美元价格") : t("Price unavailable", "暂无价格信息")}>
-							{m.provider === CLAUDE_CODE_PROVIDER || m.provider === GEMINI_CLI_PROVIDER ? t("CLI billing", "CLI 计费") : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost, locale)}
+						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER || m.provider === ANTIGRAVITY_CLI_PROVIDER ? t(`Billing is determined by your ${m.provider === ANTIGRAVITY_CLI_PROVIDER ? "Antigravity CLI" : "Claude Code"} configuration; LearnHarness does not estimate it.`, `费用由 ${m.provider === ANTIGRAVITY_CLI_PROVIDER ? "Antigravity CLI" : "Claude Code"} 配置决定，LearnHarness 不作估算。`) : subscriptionLabel(`${m.provider}:${m.id}`) ? t("Subscription connection", "订阅连接") : m.cost ? t("USD per 1M tokens in/out", "每百万 tokens 输入/输出美元价格") : t("Price unavailable", "暂无价格信息")}>
+							{m.provider === CLAUDE_CODE_PROVIDER || m.provider === ANTIGRAVITY_CLI_PROVIDER ? t("CLI billing", "CLI 计费") : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost, locale)}
 						</span>
 					</span>
 					<span className="flex items-center justify-between gap-2 text-muted-foreground">

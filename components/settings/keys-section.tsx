@@ -40,7 +40,7 @@ import { trLocale, useLocale, useT } from "@/components/i18n";
 import { SettingsGroup } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
-import { GeminiCliInstallationStatus } from "./gemini-cli-status.tsx";
+import { AntigravityCliInstallationStatus } from "./antigravity-cli-status.tsx";
 import { ProviderMenuList } from "./model-menu.tsx";
 import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
@@ -587,7 +587,7 @@ export function KeysSection({
 			<SettingsGroup label={t("External CLI", "外部 CLI 工具")} testid="group-external-cli">
 				<div className="space-y-4">
 					<ClaudeCodeInstallationStatus />
-					<GeminiCliInstallationStatus />
+					<AntigravityCliInstallationStatus />
 				</div>
 			</SettingsGroup>
 
