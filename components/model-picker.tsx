@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import type { AgentSettings, ChatSettings, FormulaReferenceMode, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
-import { composeSlotModel } from "@/components/settings/agent-section";
+import { composeFormulaReference, composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
@@ -45,10 +45,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const t = useT();
 	const { catalog, refresh } = useModelCatalog();
 	const [models, setModels] = useState<ModelsSettings | undefined>();
+	const [agentSettings, setAgentSettings] = useState<AgentSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
-	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
+	const [open, setOpen] = useState<"model" | "thinking" | "formula" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
@@ -70,8 +71,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				});
 		}
 		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
+			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings; agent?: AgentSettings } | null }>)
+			.then((body) => {
+				setModels(body.settings?.models ?? undefined);
+				setAgentSettings(body.settings?.agent ?? undefined);
+			})
 			.catch(() => {
 				/* the record fetch failing leaves the control read-only
 				   ("—" triggers, closed menus) — same posture as a
@@ -84,7 +88,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	}, [readRecord]);
 
 	useSettingsSaved((section) => {
-		if (section === "models") readRecord();
+		if (section === "models" || section === "agent") readRecord();
 	});
 
 	// Dual-bound truth: chat mode displays the session's own record,
@@ -210,14 +214,64 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
+				void saveChat({
+					model: { provider, id },
+					thinkingLevel: level,
+					...(session?.settings?.formulaMode ? { formulaMode: session.settings.formulaMode } : {}),
+				});
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
 				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveChat, session?.settings?.formulaMode],
 	);
+
+	const saveGlobalFormulaMode = useCallback(
+		async (next: FormulaReferenceMode) => {
+			setError(null);
+			try {
+				const latestRes = await fetch("/api/settings", { cache: "no-store" });
+				if (!latestRes.ok) {
+					setError(`settings read failed (${latestRes.status})`);
+					return;
+				}
+				const latestBody = (await latestRes.json()) as { settings: { agent?: AgentSettings } | null };
+				const nextAgent = composeFormulaReference(latestBody.settings?.agent, next);
+				const res = await fetch("/api/settings/agent", {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(nextAgent),
+				});
+				if (!res.ok) {
+					const body = (await res.json().catch(() => ({}))) as { error?: string };
+					setError(body.error ?? `settings rejected (${res.status})`);
+					return;
+				}
+				const stored = ((await res.json().catch(() => null)) as { settings?: UserSettings } | null)?.settings?.agent;
+				setAgentSettings(stored ?? nextAgent);
+				setOpen(null);
+				notifySettingsSaved("agent");
+			} catch {
+				setError("Could not reach the server — try again.");
+			}
+		},
+		[],
+	);
+
+	const pickFormulaMode = (next: FormulaReferenceMode | "inherit") => {
+		if (chatId) {
+			if (!session) return;
+			const nextChat: ChatSettings = {
+				...(session.settings?.model ? { model: session.settings.model } : {}),
+				...(session.settings?.thinkingLevel ? { thinkingLevel: session.settings.thinkingLevel } : {}),
+				...(next !== "inherit" ? { formulaMode: next } : {}),
+			};
+			void saveChat(nextChat);
+			return;
+		}
+		void saveGlobalFormulaMode(next === "inherit" ? "off" : next);
+	};
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level
@@ -266,14 +320,41 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// Stale-while-revalidate on manual open too (⌘K covers the keyboard
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
-	const openMenu = (kind: "model" | "thinking") => {
+	const openMenu = (kind: "model" | "thinking" | "formula") => {
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
 	};
 
+	const globalFormulaMode: FormulaReferenceMode = agentSettings?.formulaReference?.mode ?? "off";
+	const chatFormulaOverride = chatId ? session?.settings?.formulaMode : undefined;
+	const effectiveFormulaMode: FormulaReferenceMode = chatFormulaOverride ?? globalFormulaMode;
+	const formulaShortLabel = (mode: FormulaReferenceMode) =>
+		mode === "sheet"
+			? t("Formula sheet", "公式表")
+			: mode === "exact"
+				? t("Open book", "开卷")
+				: t("Off", "关闭");
+	const formulaPillLabel = effectiveFormulaMode === "sheet"
+		? t("Formula sheet", "公式表")
+		: effectiveFormulaMode === "exact"
+			? t("Open book", "开卷公式")
+			: t("Formulas: Off", "公式: 关");
+	const formulaHintLabel = chatId
+		? chatFormulaOverride
+			? t(`Session formula mode: ${formulaShortLabel(effectiveFormulaMode)}`, `当前对话公式模式：${formulaShortLabel(effectiveFormulaMode)}`)
+			: t(`Formulas: Follow global (${formulaShortLabel(globalFormulaMode)})`, `题目参考公式：跟随全局（${formulaShortLabel(globalFormulaMode)}）`)
+		: t(`Default formula mode: ${formulaShortLabel(globalFormulaMode)}`, `全局默认公式模式：${formulaShortLabel(globalFormulaMode)}`);
+
 	return (
 		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+			<Hint label={formulaHintLabel} side="bottom">
+				<ModelPickerPill
+					data-testid="stats-formula"
+					onClick={() => openMenu("formula")}
+					aria-expanded={open === "formula"}
+				>{formulaPillLabel}</ModelPickerPill>
+			</Hint>
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : t("Model selector", "选择模型")}
 				action="open-model-picker"
@@ -345,6 +426,76 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						footer={t("Levels this model actually supports", "该模型实际支持的思考强度档位")}
 					/>
 					{error && <div className="mt-1 text-destructive">{error}</div>}
+				</MenuShell>
+			)}
+
+			{open === "formula" && (
+				<MenuShell
+					anchorRef={containerRef}
+					testid="formula-menu" onClose={() => { setOpen(null); return "closed"; }}
+					preferredSide="up"
+					menuClass="flex w-64 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					{chatId && (
+						<button
+							type="button"
+							data-testid="formula-option-inherit"
+							onClick={() => pickFormulaMode("inherit")}
+							className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
+								chatFormulaOverride === undefined ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
+							}`}
+						>
+							<span className="flex flex-col">
+								<span className="font-medium">{t(`Follow global (${formulaShortLabel(globalFormulaMode)})`, `跟随全局（${formulaShortLabel(globalFormulaMode)}）`)}</span>
+								<span className="text-[11px] text-muted-foreground">{t("Use Agent settings default", "随设置中的全局选项自动同步")}</span>
+							</span>
+							{chatFormulaOverride === undefined && <span aria-hidden className="pt-0.5 text-muted-foreground">✓</span>}
+						</button>
+					)}
+					{([
+						{
+							mode: "off" as const,
+							title: t("Off", "关闭"),
+							desc: t("Closed-book, no formulas", "闭卷，不附公式"),
+						},
+						{
+							mode: "sheet" as const,
+							title: t("Formula sheet", "公式表"),
+							desc: t("2–4 related topic formulas", "闭卷附 2–4 条同专题公式"),
+						},
+						{
+							mode: "exact" as const,
+							title: t("Open book", "开卷"),
+							desc: t("Exact formulas & symbols", "精准附本题公式与符号"),
+						},
+					] as const).map((item) => {
+						const active = chatId
+							? chatFormulaOverride === item.mode
+							: effectiveFormulaMode === item.mode;
+						return (
+							<button
+								key={item.mode}
+								type="button"
+								data-testid={`formula-option-${item.mode}`}
+								onClick={() => pickFormulaMode(item.mode)}
+								className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
+									active ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
+								}`}
+							>
+								<span className="flex flex-col">
+									<span className="font-medium">{item.title}</span>
+									<span className="text-[11px] text-muted-foreground">{item.desc}</span>
+								</span>
+								{active && <span aria-hidden className="pt-0.5 text-muted-foreground">✓</span>}
+							</button>
+						);
+					})}
+					{!chatId && (
+						<div className="mt-1 border-t border-border/60 px-2 pt-1.5 text-[11px] text-muted-foreground">
+							{t("New sessions inherit this default", "新会话与未单独设置的对话将遵循此全局默认")}
+						</div>
+					)}
+					{error && <div className="mt-1 px-2 text-destructive">{error}</div>}
 				</MenuShell>
 			)}
 		</div>

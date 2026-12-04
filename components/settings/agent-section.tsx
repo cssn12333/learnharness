@@ -70,6 +70,7 @@ import {
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
+	type FormulaReferenceMode,
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -236,6 +237,11 @@ export function composeGraphTools(agent: AgentSettings | undefined, on: boolean)
 /** Compose the bilingual Chinese explanation + verbatim English terms toggle. */
 export function composeBilingualTeaching(agent: AgentSettings | undefined, on: boolean): AgentSettings {
 	return { ...agent, bilingualTeaching: { enabled: on } };
+}
+
+/** Compose the 3-mode question formula-reference setting, preserving sibling agent settings. */
+export function composeFormulaReference(agent: AgentSettings | undefined, mode: FormulaReferenceMode): AgentSettings {
+	return { ...agent, formulaReference: { mode } };
 }
 
 /** Compose: one slot's model/thinking override. Empty model = absent
@@ -846,6 +852,39 @@ export function AgentSection({
 						onChange={(on) => onSectionChange(composeBilingualTeaching(agent, on))}
 					/>
 				</SettingsRow>
+				{(() => {
+					const formulaMode: FormulaReferenceMode = agent?.formulaReference?.mode ?? "off";
+					const formulaHint = formulaMode === "sheet"
+						? t(
+							"Formula sheet: attaches 2–4 related topic formulas & constants without revealing which applies",
+							"考场公式表：题干附 2–4 条同专题公式与常数，保留“选公式与判条件”训练",
+						)
+						: formulaMode === "exact"
+							? t(
+								"Open-book: attaches the exact formulas & symbol definitions needed for each calculation problem",
+								"开卷模式：题干精准附带本题所需公式、符号含义与常数，专注理解与运用",
+							)
+							: t("Closed-book: no formulas shown on questions", "闭卷模式：题干不附带公式，训练独立回忆");
+					return (
+						<SettingsRow
+							label={t("Question formulas", "题目参考公式")}
+							hint={formulaHint}
+							testid="formula-reference-row"
+						>
+							<SettingsSegmentedControl
+								label={t("Question formulas", "题目参考公式")}
+								testidPrefix="formula-reference"
+								options={[
+									{ value: "off", label: t("Off", "关闭") },
+									{ value: "sheet", label: t("Formula sheet", "公式表") },
+									{ value: "exact", label: t("Open book", "开卷") },
+								]}
+								value={formulaMode}
+								onChange={(next) => onSectionChange(composeFormulaReference(agent, next as FormulaReferenceMode))}
+							/>
+						</SettingsRow>
+					);
+				})()}
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).

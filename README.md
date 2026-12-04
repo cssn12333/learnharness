@@ -17,7 +17,7 @@
 </p>
 
 > **中英双语社区版 (Bilingual zh/en Fork)** — 基于 [`amosblomqvist/learnharness`](https://github.com/amosblomqvist/learnharness) (`v0.7.0`) 修改（最近修改日期：`2026-12-04`），继续完整保留上游版权说明并遵循 [`AGPL-3.0-only`](LICENSE) 协议开源。
-> - **Fork 新增与改动**：中英双语界面切换（**设置 → 通用 → 界面语言** 或侧边栏底部 `中文 / EN`）、可选中英混排讲题开关（**设置 → Agent → Tools**）、课程目录 `学习笔记/` 自动与顶部栏一键保存、跨对话与往期笔记阅读衔接、测验/讲题公式中单位控制空格渲染修复、**Claude Code CLI 登录状态识别/登录管理 + Windows npm 安装路径发现**、**Google Antigravity CLI (`agy` ACP + 回环 MCP) 外部工具连接**、**同步上游 Pi 1.7.0（支持 `gpt-6.2-sol` / Windows `shiki` 修复 / Electron 系统代理 `net.fetch`）与 Gemini/GPT/ChatGPT/Antigravity 实时模型目录刷新**，以及 **Pi 会话 JSONL 自动增量镜像（`~/.pi/agent/sessions/learnharness/`，供 CC Switch 等本地统计工具直接扫描）**。
+> - **Fork 新增与改动**：中英双语界面切换（**设置 → 通用 → 界面语言** 或侧边栏底部 `中文 / EN`）、可选中英混排讲题开关（**设置 → Agent → Tools**）、**题目参考公式三档模式（关闭 / 公式表 / 开卷，支持全局默认与单对话底部快捷切换）**、课程目录 `学习笔记/` 自动与顶部栏一键保存、跨对话与往期笔记阅读衔接、测验/讲题公式中单位控制空格渲染修复、**Claude Code CLI 登录状态识别/登录管理 + Windows npm 安装路径发现**、**Google Antigravity CLI (`agy` ACP + 回环 MCP) 外部工具连接**、**同步上游 Pi 1.7.0（支持 `gpt-6.2-sol` / Windows `shiki` 修复 / Electron 系统代理 `net.fetch`）与 Gemini/GPT/ChatGPT/Antigravity 实时模型目录刷新**，以及 **Pi 会话 JSONL 自动增量镜像（`~/.pi/agent/sessions/learnharness/`，供 CC Switch 等本地统计工具直接扫描）**。
 > - **Windows 安装包下载**：前往 [Releases 页面](https://github.com/cssn12333/learnharness/releases/latest) 获取 `LearnHarness-0.7.0-x64-setup.exe`。
 > - **macOS 本地一键部署（支持 AI Agent 自动执行）**：见 [docs/macos-local-deploy.md](docs/macos-local-deploy.md)，在 Mac 上执行 `git clone -b zh-v0.7.0 https://github.com/cssn12333/learnharness.git && cd learnharness && bash scripts/deploy-mac.sh` 即可免签名构建并安装到 `/Applications/LearnHarness.app`。
 > - **上游提示词原则**：中文 UI 翻译与学习辅助能力不改变上游核心教学架构与系统提示词主体。

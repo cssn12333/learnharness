@@ -6,6 +6,7 @@ import {
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
+	formulaReferenceRule,
 	priorCourseNotesInstruction,
 	type AgentBuildOptions,
 	type TeachingAgent,
@@ -50,6 +51,7 @@ import {
 	extractionEnabled,
 	graphToolsEnabled,
 	resolveConversationSpec,
+	resolvedFormulaReferenceMode,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
 import { placementOf } from "../core/source-organization.ts";
@@ -753,6 +755,10 @@ export async function handleChatInput(
 	const extraInstructions: string[] = [];
 	if (bilingualTeachingEnabled(effective)) {
 		extraInstructions.push(BILINGUAL_TEACHING_RULE);
+	}
+	const formulaRule = formulaReferenceRule(resolvedFormulaReferenceMode(effective, record.settings?.formulaMode));
+	if (formulaRule) {
+		extraInstructions.push(formulaRule);
 	}
 	const priorNotes = discoverCourseNotesForChat(chatId);
 	if (priorNotes.length > 0) {

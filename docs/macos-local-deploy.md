@@ -72,8 +72,9 @@ bash scripts/deploy-mac.sh
 1. **安装位置与用户数据**
    - 应用路径：`/Applications/LearnHarness.app`（或 `~/Applications/LearnHarness.app`）
    - 用户配置、密钥与对话记录：`~/Library/Application Support/LearnHarness`（重装/覆盖升级会完整保留）
-2. **中英双语切换**
+2. **中英双语切换与题目参考公式模式**
    - 打开 **设置 → 通用 → 界面语言**，或点击左侧边栏底部的 `中文 / EN` 一键切换。
+   - 针对开卷/闭卷/附公式表不同科目，可在 **设置 → Agent → 题目参考公式**（或直接在输入框底部「公式」快捷按钮）切换 `关闭 / 公式表 / 开卷` 三档模式，支持全局默认与单对话独立覆盖。
 3. **接入模型与 CLI**
    - **API Key / 自定义 OpenAI 兼容端点**：在 **设置 → 提供商** 填写 Google Gemini、OpenAI、Anthropic、OpenRouter 或自定义反代地址。
    - **ChatGPT 订阅 OAuth 登录**：桌面端（`.app` / `desktop:dev`）已通过 `electron.net.fetch` 走系统代理。

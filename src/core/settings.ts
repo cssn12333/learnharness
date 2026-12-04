@@ -40,6 +40,13 @@ import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 
+/** Valid modes for displaying reference formulas on quantitative questions. */
+export const FORMULA_REFERENCE_MODES = ["off", "sheet", "exact"] as const;
+export type FormulaReferenceMode = (typeof FORMULA_REFERENCE_MODES)[number];
+export function isFormulaReferenceMode(value: unknown): value is FormulaReferenceMode {
+	return value === "off" || value === "sheet" || value === "exact";
+}
+
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
 export const CURRENT_SETTINGS_VERSION = 1;
@@ -388,6 +395,11 @@ export interface AgentSettings {
 	/** Bilingual Chinese explanation + verbatim English terms toggle.
 	 *  Absent resolves to enabled in Chinese UI and disabled in English UI. */
 	bilingualTeaching?: { enabled?: boolean };
+	/** Question formula-reference mode (absent = "off"):
+	 *  - "off": closed-book, no formulas shown on questions;
+	 *  - "sheet": closed-book with formula sheet (2–4 topic formulas + constants);
+	 *  - "exact": open-book / guided application (exact formulas + symbol definitions). */
+	formulaReference?: { mode?: FormulaReferenceMode };
 	/** System-prompt override SWITCHES keyed by segment path (absent key =
 	 *  off). Switch-on requires the override file to exist (enforced by the
 	 *  route); the switch is explicit so users keep a file on disk but run
@@ -814,6 +826,11 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		const enabled = (raw.bilingualTeaching as Record<string, unknown>).enabled;
 		if (enabled === undefined) out.bilingualTeaching = {};
 		else if (typeof enabled === "boolean") out.bilingualTeaching = { enabled };
+	}
+	if (raw.formulaReference !== null && typeof raw.formulaReference === "object" && !Array.isArray(raw.formulaReference)) {
+		const mode = (raw.formulaReference as Record<string, unknown>).mode;
+		if (mode === undefined) out.formulaReference = {};
+		else if (isFormulaReferenceMode(mode)) out.formulaReference = { mode };
 	}
 	// Never drop a malformed access policy into the unrestricted default.
 	// The strict store reader separately reports its configuration error;

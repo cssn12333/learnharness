@@ -28,7 +28,7 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, EXTRACTION_CHUNK_TOKENS_FLOOR, isFormulaReferenceMode, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
@@ -46,6 +46,7 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 	const raw = body as {
 		model?: { provider?: unknown; id?: unknown };
 		thinkingLevel?: unknown;
+		formulaMode?: unknown;
 	};
 	const settings: ChatSettings = {};
 	if (raw.model !== undefined) {
@@ -64,6 +65,12 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 			return { ok: false, error: "thinkingLevel must be a string" };
 		}
 		settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
+	}
+	if (raw.formulaMode !== undefined) {
+		if (!isFormulaReferenceMode(raw.formulaMode)) {
+			return { ok: false, error: 'formulaMode must be "off", "sheet", or "exact"' };
+		}
+		settings.formulaMode = raw.formulaMode;
 	}
 	// Wave 7 killed the graph-context injection (owner: zero configuration
 	// beyond chat models — the prober reads its map through tools now); its
@@ -231,6 +238,14 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 			return { ok: false, error: "bilingualTeaching.enabled must be a boolean" };
 		}
 		settings.bilingualTeaching = bilingualTeaching.enabled === undefined ? {} : { enabled: bilingualTeaching.enabled };
+	}
+	if (raw.formulaReference !== undefined) {
+		const formulaReference = asRecord(raw.formulaReference);
+		if (!formulaReference) return { ok: false, error: "formulaReference must be an object" };
+		if (formulaReference.mode !== undefined && !isFormulaReferenceMode(formulaReference.mode)) {
+			return { ok: false, error: 'formulaReference.mode must be "off", "sheet", or "exact"' };
+		}
+		settings.formulaReference = formulaReference.mode === undefined ? {} : { mode: formulaReference.mode };
 	}
 	if (raw.fileAccess !== undefined) {
 		const parsed = parseFileAccessSettings(raw.fileAccess);

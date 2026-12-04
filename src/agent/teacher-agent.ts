@@ -22,6 +22,7 @@ import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE }
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
+import type { FormulaReferenceMode } from "../core/settings.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
@@ -71,6 +72,30 @@ export const BILINGUAL_TEACHING_RULE = [
 	"- Keep **English technical terms, mathematical/code symbols, theorem names, and original slide/exam wording** verbatim inline (for example: `固有模态 (natural mode)` or `$H(s)$` / `convolution`) instead of translating domain terms awkwardly into unfamiliar Chinese.",
 	"- When explaining an English problem or slide excerpt, briefly translate or unpack what the English sentence is asking in Chinese before walking through the reasoning step by step.",
 ].join("\n");
+
+/** Build per-turn prompt instructions for showing reference formulas on quantitative questions. */
+export function formulaReferenceRule(mode: FormulaReferenceMode): string | undefined {
+	switch (mode) {
+		case "off":
+			return undefined;
+		case "sheet":
+			return [
+				"## Reference Formula Sheet on Quantitative Questions (`sheet` mode)",
+				"- Whenever posing a graded check (`quiz` / `explain`) or practice problem (`problem`) that involves calculation, quantitative reasoning, or formula manipulation, append a compact **Reference Formulas / 参考公式** section at the end of the question stem formatted in valid LaTeX (`$$...$$`).",
+				"- Include **2–4 relevant formulas from the current topic/chapter** (the formula(s) needed here alongside 1–2 plausible neighboring or confusable topic formulas) plus any required physical/mathematical constants.",
+				"- List formulas neutrally (for recall/formula-sheet parity): **never** indicate which formula solves this problem, **never** annotate applicability conditions that give away the choice, and **never** pre-rearrange a formula toward the unknown. This overrides any default no-formula convention while keeping discrimination intact.",
+				"- Do not force a formula block onto purely conceptual or qualitative questions where no formula applies.",
+			].join("\n");
+		case "exact":
+			return [
+				"## Open-Book Reference Formulas on Quantitative Questions (`exact` mode)",
+				"- For open-book / formula-supplied courses, whenever posing a graded check (`quiz` / `explain`) or practice problem (`problem`) that involves calculation, quantitative reasoning, or formula manipulation, append a compact **Reference Formulas / 参考公式** section at the end of the question stem formatted in valid LaTeX (`$$...$$`).",
+				"- Provide the **exact formula(s)** needed for this problem, brief **symbol definitions**, and necessary physical/mathematical constants.",
+				"- Never reveal solution steps, algebraic substitutions, or intermediate calculations—keep the learner focused on understanding assumptions, units, signs, physical meaning, and applying the formula.",
+				"- Do not force a formula block onto purely conceptual or qualitative questions where no formula applies.",
+			].join("\n");
+	}
+}
 
 export const PAST_CHATS_DISCOVERY_RULE = [
 	"## Cross-Session Context",

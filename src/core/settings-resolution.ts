@@ -33,6 +33,7 @@ import {
 	ROLE_SLOT,
 	type AgentSettings,
 	type BackgroundModelRole,
+	type FormulaReferenceMode,
 	type FactorySettings,
 	type GeneralSettings,
 	type DictationSettings,
@@ -90,6 +91,8 @@ export interface EffectiveSettings {
 		graphTools: { enabled?: boolean };
 		/** Bilingual Chinese explanation + verbatim English terms toggle. */
 		bilingualTeaching: { enabled?: boolean };
+		/** Question formula-reference mode (absent = "off"). */
+		formulaReference: { mode?: FormulaReferenceMode };
 	};
 	/** The resolved strong/cheap/vision slots: each tier's concrete model or
 	 *  NULL when the tier holds no model (no factory floor — BYOK all the
@@ -212,6 +215,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
 			bilingualTeaching: agent.bilingualTeaching ?? {},
+			formulaReference: agent.formulaReference ?? {},
 		},
 		models: {
 			strong: resolveSlot(modelsSection.strong),
@@ -305,6 +309,14 @@ export function bilingualTeachingEnabled(effective: {
 		return effective.agent.bilingualTeaching.enabled;
 	}
 	return effective.general.language === "zh";
+}
+
+/** Resolve active formula-reference mode: per-chat override wins, else global setting, else "off". */
+export function resolvedFormulaReferenceMode(
+	effective: { agent: { formulaReference: { mode?: FormulaReferenceMode } } },
+	chatOverride?: FormulaReferenceMode,
+): FormulaReferenceMode {
+	return chatOverride ?? effective.agent.formulaReference.mode ?? "off";
 }
 
 
