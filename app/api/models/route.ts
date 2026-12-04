@@ -1,5 +1,11 @@
-import { modelCatalog, refreshConnectionCatalog, refreshModelCatalog } from "@/src/server";
-import type { ModelCatalogRefreshResponse } from "@/src/core";
+import {
+	hasRefreshableConnectionProvider,
+	initializeModelCatalog,
+	modelCatalog,
+	refreshConnectionCatalog,
+	refreshModelCatalog,
+} from "@/src/server";
+import type { ModelCatalogRefreshOutcome, ModelCatalogRefreshResponse } from "@/src/core";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -16,8 +22,14 @@ export async function GET() {
 
 /** Only this explicit action may contact pi.dev. The API Proxy guards it. */
 export async function POST() {
-	let outcome;
+	initializeModelCatalog();
+	const before = modelCatalog().models;
+	let outcome: ModelCatalogRefreshOutcome;
 	try { outcome = await refreshModelCatalog(); }
 	catch { return Response.json({ error: "Model catalog refresh failed" }, { status: 502, headers }); }
-	return Response.json({ outcome, catalog: modelCatalog() } satisfies ModelCatalogRefreshResponse, { headers });
+	await refreshConnectionCatalog(undefined, { force: true });
+	const catalog = modelCatalog();
+	if (JSON.stringify(catalog.models) !== JSON.stringify(before)) outcome = "updated";
+	else if (outcome === "no-providers" && hasRefreshableConnectionProvider()) outcome = "unchanged";
+	return Response.json({ outcome, catalog } satisfies ModelCatalogRefreshResponse, { headers });
 }
