@@ -33,6 +33,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+	DISCLOSURE_KINDS,
+	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
@@ -40,6 +42,7 @@ import {
 	resolveSettings,
 	THEME_COLOR_KEYS,
 	type AppearanceSettings,
+	type DisclosureKind,
 	type GraphSettings,
 	type ThemeColorKey,
 	type UiLocale,
@@ -526,6 +529,34 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
+		</>
+	);
+}
+
+const DISCLOSURE_LABEL_ZH: Record<DisclosureKind, string> = {
+	userThinking: "你的思考",
+	why: "“为什么”解析",
+	agentThinking: "智能体思考",
+};
+
+export function StartExpandedSwitches({ onToggle }: { onToggle: (kind: DisclosureKind) => void }) {
+	const { appearance } = useAppearance();
+	const { locale, t } = useLocale();
+	return (
+		<>
+			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">{t("Start expanded", "默认展开")}</p>
+			{DISCLOSURE_KINDS.map((kind) => {
+				const label = locale === "zh" ? (DISCLOSURE_LABEL_ZH[kind] ?? DISCLOSURES[kind].label) : DISCLOSURES[kind].label;
+				return (
+					<SettingsRow key={kind} label={label} testid={`row-expand-${kind}`}>
+						<Toggle
+							checked={appearance.expandByDefault[kind]}
+							label={label}
+							onChange={() => onToggle(kind)}
+						/>
+					</SettingsRow>
+				);
+			})}
 		</>
 	);
 }

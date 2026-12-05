@@ -30,6 +30,9 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 			paths.join(homeDir, ".local", "bin"),
 			paths.join(homeDir, ".claude", "local"),
 			npmPrefix,
+			// `npm install -g @anthropic-ai/claude-code` puts only claude.cmd /
+			// claude.ps1 shims in the prefix; the native claude.exe they launch
+			// lives inside the package.
 			paths.join(npmPrefix, "node_modules", "@anthropic-ai", "claude-code", "bin"),
 		],
 	};

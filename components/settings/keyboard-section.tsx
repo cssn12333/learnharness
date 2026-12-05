@@ -53,6 +53,8 @@ export const KEY_ACTION_ZH: Partial<Record<KeyAction, string>> = {
 	"new-session": "新建会话",
 	"rename-session": "重命名会话",
 	"toggle-user-thinking": "展开/收起全部你的思考内容",
+	"toggle-why": "展开/收起全部“为什么”解析",
+	"toggle-agent-thinking": "展开/收起全部智能体思考",
 	"toggle-question-thread": "问题 · 寻求提示（支线追问）",
 	find: "查找",
 	"cheat-sheet": "快捷键速查表",
@@ -160,7 +162,7 @@ export function KeyboardSection() {
 									>
 										<span className="flex items-center gap-2">
 											<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">
-												{rebinding === def.id ? t("Press keys…", "请按键…") : formatBinding(effective)}
+												{rebinding === def.id ? t("Press keys…", "请按键…") : effective ? formatBinding(effective) : t("Unbound", "未绑定")}
 											</kbd>
 											{def.displayOnly ? null : rebinding === def.id ? (
 												<button

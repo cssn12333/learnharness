@@ -192,7 +192,7 @@ export async function logoutAntigravityCli(deps: {
 		await client.request("initialize", {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: "learnharness", version: "0.7.0" },
+			clientInfo: { name: "learnharness", version: "0.8.0" },
 		}, timeoutSignal);
 		await client.request("auth/logout", {}, timeoutSignal);
 		const auth = deps.inspectAuth

@@ -1,8 +1,8 @@
 # macOS 本地部署指南（人工 / AI Agent 通用）
 
-本指南适用于直接在 **macOS（Apple Silicon M1–M4 或 Intel）** 上构建并安装 `zh-v0.7.0` 中文社区版桌面端，无需 Apple 开发者证书，也不要求安装 Xcode 26。
+本指南适用于直接在 **macOS（Apple Silicon M1–M4 或 Intel）** 上构建并安装 `zh-v0.8.0` 中文社区版桌面端，无需 Apple 开发者证书，也不要求安装 Xcode 26。
 
-> 如需交给 Claude Code / Antigravity / Cursor / Codex 等 AI Agent 自动执行，只需将本仓的 `zh-v0.7.0` 分支链接与「方式一」命令发给它即可。
+> 如需交给 Claude Code / Antigravity / Cursor / Codex 等 AI Agent 自动执行，只需将本仓的 `zh-v0.8.0` 分支链接与「方式一」命令发给它即可。
 
 ---
 
@@ -24,7 +24,7 @@ node -v && npm -v && git --version
 执行以下命令即可自动完成依赖安装、Next.js 生产构建、原生运行时自检、免签名 `.app`/`.dmg` 打包，并安装到 `/Applications/LearnHarness.app`（若无 `/Applications` 写权限则自动装入 `~/Applications/LearnHarness.app`）：
 
 ```bash
-git clone -b zh-v0.7.0 https://github.com/cssn12333/learnharness.git
+git clone -b zh-v0.8.0 https://github.com/cssn12333/learnharness.git
 cd learnharness
 bash scripts/deploy-mac.sh
 ```
@@ -49,7 +49,7 @@ bash scripts/deploy-mac.sh
 
 - **Electron 桌面窗口开发模式**（支持 ChatGPT OAuth 订阅登录）：
   ```bash
-  git clone -b zh-v0.7.0 https://github.com/cssn12333/learnharness.git
+  git clone -b zh-v0.8.0 https://github.com/cssn12333/learnharness.git
   cd learnharness
   npm ci
   npm run plugins:setup
@@ -57,7 +57,7 @@ bash scripts/deploy-mac.sh
   ```
 - **纯浏览器 Web 模式**（访问 `http://localhost:3000`，支持 API Key、自定义中转端口、Claude Code CLI 与 Antigravity CLI）：
   ```bash
-  git clone -b zh-v0.7.0 https://github.com/cssn12333/learnharness.git
+  git clone -b zh-v0.8.0 https://github.com/cssn12333/learnharness.git
   cd learnharness
   npm ci
   npm run plugins:setup

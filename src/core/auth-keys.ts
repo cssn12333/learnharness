@@ -103,7 +103,8 @@ export interface AuthProviderInfo {
  * no env-key (naturally absent). Providers sharing one env var (moonshotai
  * / moonshotai-cn, opencode / opencode-go, xiaomi variants) each keep
  * their own row. Qwen Token Plan uses plan-specific keys, with the old
- * shared key for each region retained as a fallback. */
+ * shared key for each region retained as a fallback.
+ */
 export const AUTH_PROVIDER_KEYS: readonly AuthProviderInfo[] = [
 	{ id: "ant-ling", envVar: "ANT_LING_API_KEY", label: "Ant Ling" },
 	{ id: "anthropic", envVar: "ANTHROPIC_API_KEY", label: "Anthropic" },
