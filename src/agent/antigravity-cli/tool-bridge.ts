@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -23,6 +24,7 @@ const PREFIXES = [
 
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
+const requestDisconnectSignal = new AsyncLocalStorage<AbortSignal>();
 
 export type AntigravityPendingToolCall = {
 	id: string;
@@ -174,9 +176,13 @@ function createMcpServer(tools: Tool[], queue: ToolCallQueue, callbacks?: Bridge
 		}
 		seenIds.add(id);
 
+		const httpDisconnect = requestDisconnectSignal.getStore();
+		const callSignal = httpDisconnect
+			? AbortSignal.any([extra.signal, httpDisconnect])
+			: extra.signal;
 		const result = queue.add(
 			{ id, name, arguments: (request.params.arguments ?? {}) as JsonObject },
-			extra.signal,
+			callSignal,
 			callbacks?.onCancel,
 		);
 		callbacks?.onCall();
@@ -247,7 +253,16 @@ function createHttpServer(transport: StreamableHTTPServerTransport, authorizatio
 				);
 				return;
 			}
-			await transport.handleRequest(req, res, parsed);
+			const disconnectController = new AbortController();
+			const onClose = () => {
+				if (!res.writableEnded) disconnectController.abort();
+			};
+			res.once("close", onClose);
+			try {
+				await requestDisconnectSignal.run(disconnectController.signal, () => transport.handleRequest(req, res, parsed));
+			} finally {
+				res.removeListener("close", onClose);
+			}
 		} catch (error) {
 			console.error("antigravity-cli tool bridge request failed", error);
 			if (!res.headersSent) res.writeHead(500);
@@ -287,6 +302,10 @@ export async function createAntigravityToolBridge(
 	await mcpServer.connect(transport);
 
 	const httpServer = createHttpServer(transport, authorization);
+	// Disable Node's default 5-minute HTTP timeouts so held interactive tool calls
+	// are governed by our explicit ACP lifecycle instead of socket timeouts.
+	httpServer.requestTimeout = 0;
+	httpServer.headersTimeout = 0;
 	let port: number;
 	try {
 		({ port } = await listen(httpServer));

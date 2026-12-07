@@ -37,7 +37,11 @@ import {
 	refreshAntigravityModels,
 	resetAntigravityModelsCache,
 } from "../src/agent/antigravity-cli/provider.ts";
-import { createAntigravityStreamFunction, type RunAntigravity } from "../src/agent/antigravity-cli/stream.ts";
+import {
+	antigravityParkedToolMaxWaitMs,
+	createAntigravityStreamFunction,
+	type RunAntigravity,
+} from "../src/agent/antigravity-cli/stream.ts";
 import { isAllowedLearnHarnessMcpTool, normalizeAntigravityToolName } from "../src/agent/antigravity-cli/tool-bridge.ts";
 import { COLD_REPLAY_MAX_BYTES, toColdReplayPromptBlocks } from "../src/agent/antigravity-cli/transcript.ts";
 import {
@@ -440,6 +444,277 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 			assert.equal(thirdResult.stopReason, "stop");
 			assert.match(thirdResult.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Warm turn ok/);
 			assert.equal(children.length, 1);
+		} finally {
+			for (const c of children) c.kill();
+		}
+	});
+
+	it("proactively retires a parked tool process before agy's 3m0s MCP deadline and resumes cleanly via cold replay", async () => {
+		const prevMaxWait = antigravityParkedToolMaxWaitMs.current;
+		antigravityParkedToolMaxWaitMs.current = 40;
+		const children: FakeAcpChild[] = [];
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			const childIndex = children.length;
+			children.push(child);
+			let mcpUrl = "";
+			let mcpAuth = "";
+			const sessionId = `acp-parked-${childIndex + 1}`;
+
+			child.onRpcMessage = async (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				} else if (msg.method === "session/new") {
+					const servers = (msg.params as { mcpServers?: Array<{ url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					mcpUrl = servers[0]?.url ?? "";
+					mcpAuth = servers[0]?.headers?.[0]?.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				} else if (msg.method === "session/set_config_option") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				} else if (msg.method === "session/prompt") {
+					if (childIndex === 0) {
+						const initRes = await fetch(mcpUrl, {
+							method: "POST",
+							headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+							body: JSON.stringify({
+								jsonrpc: "2.0", id: 1, method: "initialize",
+								params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "agy", version: "1.5.25" } },
+							}),
+						});
+						const mcpSid = initRes.headers.get("mcp-session-id") ?? "";
+						await fetch(mcpUrl, {
+							method: "POST",
+							headers: { Authorization: mcpAuth, "Content-Type": "application/json", "mcp-session-id": mcpSid },
+							body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+						});
+						void fetch(mcpUrl, {
+							method: "POST",
+							headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": mcpSid },
+							body: JSON.stringify({
+								jsonrpc: "2.0", id: 2, method: "tools/call",
+								params: { name: "quiz", arguments: { q: "Hard question" } },
+							}),
+						}).catch(() => {});
+					} else {
+						child.sendRpc({
+							jsonrpc: "2.0",
+							method: "session/update",
+							params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Cold replay after long think ok" } } },
+						});
+						child.sendRpc({
+							jsonrpc: "2.0",
+							id: msg.id,
+							result: { stopReason: "end_turn", usage: { inputTokens: 80, outputTokens: 12, totalTokens: 92 } },
+						});
+					}
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		try {
+			const model = parseAgyModelsOutput("gemini-4-neon-high\tGemini 4 Neon (High)")[0]!;
+			const quizTool = { name: "quiz", description: "Ask quiz", parameters: Type.Object({ q: Type.String() }) };
+			const ctx1 = normalizeContext({
+				systemPrompt: "Tutor prompt",
+				messages: [{ role: "user", content: "Quiz me", timestamp: 1 }],
+				tools: [quizTool],
+			});
+
+			const first = await streamFn(model, ctx1, { sessionId: "chat-timeout", reasoning: "high" }).result();
+			assert.equal(first.stopReason, "toolUse");
+			const toolCall = first.content.find((b) => b.type === "toolCall")!;
+
+			// Wait past the proactive retirement threshold.
+			await new Promise((resolve) => setTimeout(resolve, 120));
+			assert.equal(children[0]!.exitCode, 0);
+			assert.ok(children[0]!.stdinLines.some((m) => m.method === "session/cancel"));
+
+			const toolResult: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: toolCall.id,
+				toolName: "quiz",
+				content: [{ type: "text", text: "{\"dontKnow\":true}" }],
+				isError: false,
+				timestamp: 2,
+			};
+			const second = await streamFn(model, { ...ctx1, messages: [...ctx1.messages, first, toolResult] }, { sessionId: "chat-timeout", reasoning: "high" }).result();
+			assert.equal(second.stopReason, "stop");
+			assert.match(second.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Cold replay after long think ok/);
+			assert.equal(children.length, 2);
+		} finally {
+			antigravityParkedToolMaxWaitMs.current = prevMaxWait;
+			for (const c of children) c.kill();
+		}
+	});
+
+	it("kills parked ACP process immediately if agy cancels the held MCP tool call, then cold-replays learner answer", async () => {
+		const children: FakeAcpChild[] = [];
+		let abortMcpCall: AbortController | null = null;
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			const childIndex = children.length;
+			children.push(child);
+			let mcpUrl = "";
+			let mcpAuth = "";
+			const sessionId = `acp-cancel-${childIndex + 1}`;
+
+			child.onRpcMessage = async (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				} else if (msg.method === "session/new") {
+					const servers = (msg.params as { mcpServers?: Array<{ url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					mcpUrl = servers[0]?.url ?? "";
+					mcpAuth = servers[0]?.headers?.[0]?.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				} else if (msg.method === "session/set_config_option") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				} else if (msg.method === "session/prompt") {
+					if (childIndex === 0) {
+						const initRes = await fetch(mcpUrl, {
+							method: "POST",
+							headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+							body: JSON.stringify({
+								jsonrpc: "2.0", id: 1, method: "initialize",
+								params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "agy", version: "1.5.25" } },
+							}),
+						});
+						const mcpSid = initRes.headers.get("mcp-session-id") ?? "";
+						await fetch(mcpUrl, {
+							method: "POST",
+							headers: { Authorization: mcpAuth, "Content-Type": "application/json", "mcp-session-id": mcpSid },
+							body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+						});
+						abortMcpCall = new AbortController();
+						void fetch(mcpUrl, {
+							method: "POST",
+							signal: abortMcpCall.signal,
+							headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": mcpSid },
+							body: JSON.stringify({
+								jsonrpc: "2.0", id: 2, method: "tools/call",
+								params: { name: "quiz", arguments: { q: "Timeout test" } },
+							}),
+						}).catch(() => {});
+					} else {
+						child.sendRpc({
+							jsonrpc: "2.0",
+							method: "session/update",
+							params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Recovered cleanly" } } },
+						});
+						child.sendRpc({
+							jsonrpc: "2.0",
+							id: msg.id,
+							result: { stopReason: "end_turn", usage: { inputTokens: 60, outputTokens: 10, totalTokens: 70 } },
+						});
+					}
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		try {
+			const model = parseAgyModelsOutput("gemini-4-neon-high\tGemini 4 Neon (High)")[0]!;
+			const quizTool = { name: "quiz", description: "Ask quiz", parameters: Type.Object({ q: Type.String() }) };
+			const ctx1 = normalizeContext({
+				systemPrompt: "Tutor prompt",
+				messages: [{ role: "user", content: "Quiz me", timestamp: 1 }],
+				tools: [quizTool],
+			});
+
+			const first = await streamFn(model, ctx1, { sessionId: "chat-cancel", reasoning: "high" }).result();
+			assert.equal(first.stopReason, "toolUse");
+			const toolCall = first.content.find((b) => b.type === "toolCall")!;
+
+			// Simulate agy aborting the MCP HTTP call after its 3m0s deadline.
+			abortMcpCall!.abort();
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			assert.equal(children[0]!.exitCode, 0);
+
+			const toolResult: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: toolCall.id,
+				toolName: "quiz",
+				content: [{ type: "text", text: "{\"dontKnow\":true}" }],
+				isError: false,
+				timestamp: 2,
+			};
+			const second = await streamFn(model, { ...ctx1, messages: [...ctx1.messages, first, toolResult] }, { sessionId: "chat-cancel", reasoning: "high" }).result();
+			assert.equal(second.stopReason, "stop");
+			assert.match(second.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Recovered cleanly/);
+			assert.equal(children.length, 2);
+		} finally {
+			for (const c of children) c.kill();
+		}
+	});
+
+	it("kills zombie warm ACP process on empty end_turn and transparently retries via cold replay; fails on fresh empty end_turn", async () => {
+		const children: FakeAcpChild[] = [];
+		let promptCountOnFirst = 0;
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			const childIndex = children.length;
+			children.push(child);
+			const sessionId = `acp-empty-${childIndex + 1}`;
+			child.onRpcMessage = (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				} else if (msg.method === "session/new") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				} else if (msg.method === "session/set_config_option") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				} else if (msg.method === "session/prompt") {
+					if (childIndex === 0) {
+						promptCountOnFirst++;
+						if (promptCountOnFirst === 1) {
+							child.sendRpc({
+								jsonrpc: "2.0",
+								method: "session/update",
+								params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Turn 1 ok" } } },
+							});
+						}
+						// Second prompt on child 0 returns an empty end_turn (zombie session).
+						child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+					} else if (childIndex === 1) {
+						child.sendRpc({
+							jsonrpc: "2.0",
+							method: "session/update",
+							params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Fresh cold fallback ok" } } },
+						});
+						child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+					} else {
+						// Fresh cold process returning empty must surface an error rather than a silent stop.
+						child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+					}
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		try {
+			const model = parseAgyModelsOutput("gemini-4-neon-high\tGemini 4 Neon (High)")[0]!;
+			const ctx1 = normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }] });
+			const first = await streamFn(model, ctx1, { sessionId: "chat-empty", reasoning: "high" }).result();
+			assert.equal(first.stopReason, "stop");
+			assert.equal(children.length, 1);
+
+			const ctx2 = {
+				...ctx1,
+				messages: [...ctx1.messages, first, { role: "user" as const, content: "Explain again", timestamp: 2 }],
+			};
+			const second = await streamFn(model, ctx2, { sessionId: "chat-empty", reasoning: "high" }).result();
+			assert.equal(second.stopReason, "stop");
+			assert.match(second.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Fresh cold fallback ok/);
+			assert.equal(children.length, 2);
+			assert.equal(children[0]!.exitCode, 0);
+
+			// Fresh process returning empty fails explicitly instead of persisting a silent empty stop.
+			const freshEmpty = await streamFn(model, normalizeContext({ messages: [{ role: "user", content: "Empty", timestamp: 3 }] }), { sessionId: "chat-fresh-empty", reasoning: "high" }).result();
+			assert.equal(freshEmpty.stopReason, "error");
+			assert.match(freshEmpty.errorMessage ?? "", /without returning a response/i);
+			assert.equal(children[2]!.exitCode, 0);
 		} finally {
 			for (const c of children) c.kill();
 		}

@@ -49,7 +49,14 @@ export type RunAntigravity = (
 ) => AntigravityChild | Promise<AntigravityChild>;
 
 const BATCH_WINDOW_MS = 20;
+// `agy` enforces a 3m0s deadline on held MCP tool calls. Retire parked tool waits
+// before that deadline so we cancel cleanly (avoiding silent background retries)
+// and seamlessly fall back to a fresh cold replay when the learner responds later.
+export const ANTIGRAVITY_PARKED_TOOL_MAX_WAIT_MS = 150_000;
+export const antigravityParkedToolMaxWaitMs = { current: ANTIGRAVITY_PARKED_TOOL_MAX_WAIT_MS };
+const PARKED_PARALLEL_PERMISSION_WINDOW_MS = 5_000;
 const ABORT_MESSAGE = "Request was aborted";
+const EMPTY_RESPONSE_MESSAGE = "Antigravity CLI finished without returning a response.";
 const AUTH_ERROR_PATTERN = /\b(authentication required|not signed in|not logged in|login required|unauthenticated|invalid_grant)\b/i;
 
 export function toAntigravityAcpArgs(): string[] {
@@ -273,6 +280,9 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 	private promptInFlight = false;
 	private cancelledWhileParked = false;
 	private parkedPendingError: string | undefined;
+	private parkedAtMs = 0;
+	private parkedToolTimer: NodeJS.Timeout | undefined;
+	private onEmptyFallback: (() => void) | undefined;
 	private batchTimer: NodeJS.Timeout | undefined;
 	private workerOwner: AbortSignal | undefined;
 	private signal: AbortSignal | undefined;
@@ -304,6 +314,11 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.client.onServerRequest((id, method, params) => this.handleServerRequest(id, method, params));
 		this.client.onExit((_code, _sig, stderr) => {
 			if (this.stopping || this.disposed) return;
+			if (this.turn.finished && this.toolCallIds.length > 0 && !stderr) {
+				// Parked child exited cleanly/silently before learner answered; retire so next turn cold-replays.
+				this.kill();
+				return;
+			}
 			if (!this.promptInFlight && this.turn.finished && this.toolCallIds.length === 0) {
 				this.kill();
 				return;
@@ -363,6 +378,9 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.cancelledIds.add(call.id);
 		if (this.admitted.some((c) => c.id === call.id)) {
 			this.cancelledWhileParked = true;
+			// Retire immediately before `agy` retries the timed-out tool in the background;
+			// the learner's subsequent answer will seamlessly resume via cold replay.
+			this.retireParkedToolWait();
 		}
 	}
 
@@ -375,6 +393,8 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 	): boolean {
 		const conv = conversationForReuse(messages);
 		return !this.stopping && !this.disposed
+			&& !this.cancelledWhileParked
+			&& this.promptInFlight
 			&& owner === this.owner
 			&& !!sessionId && sessionId === this.sessionId
 			&& isDeepStrictEqual(baseConfiguration, this.baseConfiguration)
@@ -415,43 +435,28 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 
 	async continueToolCalls(
 		turn: AntigravityTurn,
-		modelId: string,
-		effort: string | null,
+		_modelId: string,
+		_effort: string | null,
 		messages: Message[],
 		results: ToolResultMessage[],
 		signal: AbortSignal | undefined,
+		onEmptyFallback?: () => void,
 	): Promise<void> {
 		removeAntigravityLiveProcess(this);
+		clearTimeout(this.parkedToolTimer);
+		this.parkedToolTimer = undefined;
+		this.parkedAtMs = 0;
 		const admitted = this.admitted;
 		this.admitted = [];
 		this.toolCallIds = [];
 		this.workerOwner = undefined;
 		this.turn = turn;
+		this.onEmptyFallback = onEmptyFallback;
 		this.turn.setContextWindow(this.contextWindow);
 		this.committedConversation = structuredClone(conversationForReuse(messages));
 		this.committedRawCount = messages.length;
 		this.latestMessages = messages;
 		this.setSignal(signal);
-
-		if (this.cancelledWhileParked || !this.promptInFlight) {
-			this.cancelledWhileParked = false;
-			if (!this.acpSessionId) {
-				this.turn.fail("Antigravity ACP session was lost during tool wait", "error");
-				this.kill();
-				return;
-			}
-			try {
-				await this.applyModelAndEffort(modelId, effort, signal);
-				await this.runPrompt(toAcpPromptBlocks(results));
-			} catch (error) {
-				if (this.disposed) return;
-				const msg = formatAcpError(error, this.client.stderr);
-				const isAbort = this.signal?.aborted === true || msg === ABORT_MESSAGE;
-				this.turn.fail(isAbort ? ABORT_MESSAGE : msg, isAbort ? "aborted" : "error");
-				this.kill();
-			}
-			return;
-		}
 
 		for (const call of admitted) {
 			const result = results.find((candidate) => candidate.toolCallId === call.id)!;
@@ -466,10 +471,15 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		effort: string | null,
 		messages: Message[],
 		signal: AbortSignal | undefined,
+		onEmptyFallback?: () => void,
 	): Promise<void> {
 		removeAntigravityLiveProcess(this);
+		clearTimeout(this.parkedToolTimer);
+		this.parkedToolTimer = undefined;
+		this.parkedAtMs = 0;
 		this.workerOwner = undefined;
 		this.turn = turn;
+		this.onEmptyFallback = onEmptyFallback;
 		this.turn.setContextWindow(this.contextWindow);
 		const delta = messages.slice(this.committedRawCount);
 		this.latestMessages = messages;
@@ -491,7 +501,11 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.disposed = true;
 		this.stopping = true;
 		this.parkedPendingError = undefined;
+		this.parkedAtMs = 0;
+		this.onEmptyFallback = undefined;
 		this.workerOwner = undefined;
+		clearTimeout(this.parkedToolTimer);
+		this.parkedToolTimer = undefined;
 		clearTimeout(this.batchTimer);
 		clearTimeout(this.killTimer);
 		removeAntigravityLiveProcess(this);
@@ -506,6 +520,16 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		}
 		void this.bridge?.close().catch(() => {});
 		void rm(this.tempDir, { recursive: true, force: true }).catch(() => {});
+	}
+
+	private retireParkedToolWait(): void {
+		clearTimeout(this.parkedToolTimer);
+		this.parkedToolTimer = undefined;
+		if (this.disposed || this.stopping) return;
+		if (this.acpSessionId && this.promptInFlight) {
+			this.client.notify("session/cancel", { sessionId: this.acpSessionId });
+		}
+		this.kill();
 	}
 
 	private async applyModelAndEffort(modelId: string, effort: string | null, signal: AbortSignal | undefined): Promise<void> {
@@ -536,7 +560,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 	}
 
 	private async runPrompt(promptBlocks: AcpPromptBlock[]): Promise<void> {
-		if (!this.acpSessionId || this.disposed) return;
+		if (!this.acpSessionId || this.disposed || this.promptInFlight) return;
 		this.promptInFlight = true;
 		try {
 			const result = await this.client.request<{ stopReason?: string; usage?: Record<string, unknown> }>(
@@ -549,16 +573,35 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			this.committedConversation = structuredClone(conversationForReuse(rawMessages));
 			this.committedRawCount = rawMessages.length;
 
-			if (!this.turn.finished) {
-				this.turn.complete(mapStopReason(result?.stopReason), result?.usage);
-				const updatedConv = conversationForReuse([...rawMessages, this.turn.getMessage()]);
-				this.committedConversation = structuredClone(updatedConv);
-				this.committedRawCount = rawMessages.length + 1;
-				if (this.sessionId && result?.stopReason !== "cancelled") {
-					addAntigravityLiveProcess(this);
+			if (this.turn.finished) {
+				// Prompt ended unexpectedly while tool calls were parked; retire the desynced process.
+				if (this.admitted.length > 0) this.kill();
+				return;
+			}
+
+			const isCancelled = result?.stopReason === "cancelled";
+			if (!isCancelled && this.turn.getMessage().content.length === 0) {
+				// Never persist a silent empty completion or re-park a zombie ACP session.
+				const fallback = this.onEmptyFallback;
+				this.onEmptyFallback = undefined;
+				this.kill();
+				if (fallback) {
+					fallback();
 				} else {
-					this.kill();
+					this.turn.fail(EMPTY_RESPONSE_MESSAGE, "error");
 				}
+				return;
+			}
+
+			this.onEmptyFallback = undefined;
+			this.turn.complete(mapStopReason(result?.stopReason), result?.usage);
+			const updatedConv = conversationForReuse([...rawMessages, this.turn.getMessage()]);
+			this.committedConversation = structuredClone(updatedConv);
+			this.committedRawCount = rawMessages.length + 1;
+			if (this.sessionId && !isCancelled) {
+				addAntigravityLiveProcess(this);
+			} else {
+				this.kill();
 			}
 		} finally {
 			this.promptInFlight = false;
@@ -578,11 +621,22 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		}));
 		this.admitted = pending;
 		this.toolCallIds = pending.map((c) => c.id);
+		this.parkedAtMs = Date.now();
+		this.onEmptyFallback = undefined;
 		this.turn.admit(calls);
 		this.committedConversation = structuredClone(conversationForReuse([...this.latestMessages, this.turn.getMessage()]));
 
 		if (this.sessionId) {
 			addAntigravityLiveProcess(this);
+			clearTimeout(this.parkedToolTimer);
+			this.parkedToolTimer = setTimeout(() => {
+				this.parkedToolTimer = undefined;
+				if (this.turn.finished && this.admitted.length > 0) {
+					this.retireParkedToolWait();
+				}
+			}, antigravityParkedToolMaxWaitMs.current);
+			this.parkedToolTimer.unref();
+
 			const parkedTurn = this.turn;
 			const request = this.signal;
 			offerWorkerContinuation(request, {
@@ -607,6 +661,16 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		if (this.disposed) return;
 		if (this.sessionId && this.turn.finished && this.toolCallIds.length > 0) {
 			this.parkedPendingError = message;
+			this.stopping = true;
+			clearTimeout(this.parkedToolTimer);
+			this.parkedToolTimer = undefined;
+			clearTimeout(this.batchTimer);
+			this.client.close();
+			if (this.child.exitCode === null) {
+				this.child.kill();
+			}
+			void this.bridge?.close().catch(() => {});
+			void rm(this.tempDir, { recursive: true, force: true }).catch(() => {});
 			addAntigravityLiveProcess(this);
 			return;
 		}
@@ -650,12 +714,27 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			toolCall?: { name?: string };
 			options?: Array<{ optionId?: string; kind?: string }>;
 		};
+		const options = reqParams.options ?? [];
+		const denyOption = options.find((o) => o.kind === "reject_once" || o.kind === "reject_always") ?? options[0];
+
+		const staleParkedRetry = this.turn.finished
+			&& this.admitted.length > 0
+			&& this.parkedAtMs > 0
+			&& Date.now() - this.parkedAtMs > PARKED_PARALLEL_PERMISSION_WINDOW_MS;
+		if (this.stopping || this.disposed || this.cancelledWhileParked || staleParkedRetry) {
+			this.client.reply(
+				id,
+				denyOption?.optionId ? { outcome: { outcome: "selected", optionId: denyOption.optionId } } : { outcome: { outcome: "cancelled" } },
+			);
+			if (staleParkedRetry) this.retireParkedToolWait();
+			return;
+		}
+
 		const toolName = reqParams.toolCall?.name;
 		const allowed = isAllowedLearnHarnessMcpTool(toolName, this.bridge?.declaredToolNames ?? new Set());
-		const options = reqParams.options ?? [];
 		const chosen = allowed
 			? options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ?? options[0]
-			: options.find((o) => o.kind === "reject_once" || o.kind === "reject_always") ?? options[0];
+			: denyOption;
 
 		if (!chosen?.optionId) {
 			this.client.reply(id, { outcome: { outcome: "cancelled" } });
@@ -704,6 +783,7 @@ function tryReuseProcess(
 	baseConfiguration: unknown,
 	messages: Message[],
 	signal: AbortSignal | undefined,
+	onEmptyFallback: () => void,
 ): boolean {
 	if (!sessionId) return false;
 	const assistantIndex = messages.findLastIndex((m) => m.role === "assistant");
@@ -720,7 +800,7 @@ function tryReuseProcess(
 				proc.kill();
 				return false;
 			}
-			void proc.continueToolCalls(turn, model.id, effort, messages, results, signal);
+			void proc.continueToolCalls(turn, model.id, effort, messages, results, signal, onEmptyFallback);
 			return true;
 		}
 	}
@@ -728,7 +808,7 @@ function tryReuseProcess(
 	const idleProc = getAntigravityLiveProcessBySession(owner, sessionId);
 	if (idleProc instanceof AntigravityAcpProcess) {
 		if (idleProc.canContinueIdle(owner, sessionId, baseConfiguration, messages)) {
-			void idleProc.continueWarmTurn(turn, model.id, effort, messages, signal);
+			void idleProc.continueWarmTurn(turn, model.id, effort, messages, signal, onEmptyFallback);
 			return true;
 		}
 		idleProc.kill();
@@ -830,17 +910,21 @@ export function createAntigravityStreamFunction(
 			env,
 		};
 
-		if (tryReuseProcess(turn, owner, model, effort, options?.sessionId, baseConfiguration, context.messages, options?.signal)) {
+		const startFreshTurn = () => {
+			startAcpProcess(runAntigravity, turn, model, context, options, owner, baseConfiguration, env, effort).catch((error: unknown) => {
+				console.error("antigravity CLI turn failed:", error);
+				turn.fail(
+					options?.signal?.aborted ? ABORT_MESSAGE : formatAcpError(error),
+					options?.signal?.aborted ? "aborted" : "error",
+				);
+			});
+		};
+
+		if (tryReuseProcess(turn, owner, model, effort, options?.sessionId, baseConfiguration, context.messages, options?.signal, startFreshTurn)) {
 			return stream;
 		}
 
-		startAcpProcess(runAntigravity, turn, model, context, options, owner, baseConfiguration, env, effort).catch((error: unknown) => {
-			console.error("antigravity CLI turn failed:", error);
-			turn.fail(
-				options?.signal?.aborted ? ABORT_MESSAGE : formatAcpError(error),
-				options?.signal?.aborted ? "aborted" : "error",
-			);
-		});
+		startFreshTurn();
 
 		return stream;
 	};
