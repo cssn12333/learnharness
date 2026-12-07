@@ -38,12 +38,16 @@ import {
 	resetAntigravityModelsCache,
 } from "../src/agent/antigravity-cli/provider.ts";
 import {
+	antigravityMaxLiveProcesses,
+} from "../src/agent/antigravity-cli/live-processes.ts";
+import {
 	antigravityParkedToolMaxWaitMs,
 	createAntigravityStreamFunction,
 	type RunAntigravity,
 } from "../src/agent/antigravity-cli/stream.ts";
 import { isAllowedLearnHarnessMcpTool, normalizeAntigravityToolName } from "../src/agent/antigravity-cli/tool-bridge.ts";
 import { COLD_REPLAY_MAX_BYTES, toColdReplayPromptBlocks } from "../src/agent/antigravity-cli/transcript.ts";
+import { buildCompactionPrompt, COMPACTED_HISTORY_HEADER } from "../src/core/index.ts";
 import {
 	antigravityCliAuthResponse,
 	antigravityCliGetResponse,
@@ -285,6 +289,50 @@ describe("Antigravity CLI (`agy`) discovery, auth, models, and security helpers"
 		const combined = blocks.map((b) => (b.type === "text" ? b.text : "")).join("\n");
 		assert.match(combined, /LATEST_LEARNER_ANSWER/);
 		assert.match(combined, /earlier conversation omitted/);
+	});
+
+	it("preserves compaction prompt instructions, plan tree, and recent tail when single user prompt exceeds transfer ceiling", () => {
+		const prompt = buildCompactionPrompt({
+			spanText: `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\nPRIOR_SUMMARY_KEY_FACT\n\n${"旧的中文历史记录片段。".repeat(20_000)}\n\n[LEARNER] LATEST_SPAN_QUESTION`,
+			planTreeText: "- [done] Semiconductor Basics (semi-1)\n- [active] PN Junction (pn-2)\n- Semiconductor Basics → PN Junction (semi-1 → pn-2)",
+			kind: "teach",
+		});
+		assert.ok(Buffer.byteLength(prompt, "utf8") > COLD_REPLAY_MAX_BYTES);
+
+		const blocks = toColdReplayPromptBlocks([{ role: "user", content: prompt, timestamp: 1 }]);
+		const totalTextBytes = blocks
+			.filter((b): b is { type: "text"; text: string } => b.type === "text")
+			.reduce((sum, b) => sum + Buffer.byteLength(b.text, "utf8"), 0);
+		assert.ok(totalTextBytes <= COLD_REPLAY_MAX_BYTES, `expected <= ${COLD_REPLAY_MAX_BYTES}, got ${totalTextBytes}`);
+
+		const combined = blocks.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+		assert.match(combined, /## The learner's understanding/);
+		assert.match(combined, /## The plan dependency tree/);
+		assert.match(combined, /PN Junction \(pn-2\)/);
+		assert.match(combined, /TRANSCRIPT TO SUMMARIZE:/);
+		assert.match(combined, /PRIOR_SUMMARY_KEY_FACT/);
+		assert.match(combined, /LATEST_SPAN_QUESTION/);
+		assert.match(combined, /earlier content omitted to stay within CLI transfer limit/);
+	});
+
+	it("pins the leading compaction summary during multi-message cold replay even when multi-byte kept tail exceeds transfer ceiling", () => {
+		const summaryMessage = `${COMPACTED_HISTORY_HEADER}\n\n## The plan dependency tree\n- [done] L1–3\n- [active] PN Junction`;
+		const hugeChinese = "半导体载流子浓度与漂移扩散计算过程推导。".repeat(3_500);
+		const blocks = toColdReplayPromptBlocks([
+			{ role: "user", content: [{ type: "text", text: summaryMessage }], timestamp: 1 },
+			{ role: "user", content: `OLD_KEPT_1_${hugeChinese}`, timestamp: 2 },
+			{ role: "user", content: `OLD_KEPT_2_${hugeChinese}`, timestamp: 3 },
+			{ role: "user", content: "LATEST_POST_COMPACTION_INPUT", timestamp: 4 },
+		]);
+		const totalTextBytes = blocks
+			.filter((b): b is { type: "text"; text: string } => b.type === "text")
+			.reduce((sum, b) => sum + Buffer.byteLength(b.text, "utf8"), 0);
+		assert.ok(totalTextBytes <= COLD_REPLAY_MAX_BYTES, `expected <= ${COLD_REPLAY_MAX_BYTES}, got ${totalTextBytes}`);
+
+		const combined = blocks.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+		assert.ok(combined.includes(COMPACTED_HISTORY_HEADER), "compaction header must survive cold replay");
+		assert.match(combined, /PN Junction/, "compaction summary content must survive cold replay");
+		assert.match(combined, /LATEST_POST_COMPACTION_INPUT/, "latest learner turn must survive cold replay");
 	});
 });
 
@@ -716,6 +764,159 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 			assert.match(freshEmpty.errorMessage ?? "", /without returning a response/i);
 			assert.equal(children[2]!.exitCode, 0);
 		} finally {
+			for (const c of children) c.kill();
+		}
+	});
+
+	it("records single-step usage_update.used instead of cumulative multi-step prompt usage (prevents false compaction)", async () => {
+		const children: FakeAcpChild[] = [];
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			children.push(child);
+			let mcpUrl = "";
+			let mcpAuth = "";
+			const sessionId = "acp-usage-1";
+
+			child.onRpcMessage = async (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				} else if (msg.method === "session/new") {
+					const servers = (msg.params as { mcpServers?: Array<{ url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					mcpUrl = servers[0]?.url ?? "";
+					mcpAuth = servers[0]?.headers?.[0]?.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				} else if (msg.method === "session/set_config_option") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				} else if (msg.method === "session/prompt") {
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: { sessionId, update: { sessionUpdate: "usage_update", used: 120_000, size: 1_000_000 } },
+					});
+					const initRes = await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 1, method: "initialize",
+							params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "agy", version: "1.5.25" } },
+						}),
+					});
+					const mcpSid = initRes.headers.get("mcp-session-id") ?? "";
+					await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", "mcp-session-id": mcpSid },
+						body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+					});
+					await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": mcpSid },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 2, method: "tools/call",
+							params: { name: "quiz", arguments: { q: "Step 1" } },
+						}),
+					});
+					// Step 2 inside the same session/prompt: actual context is 131_403,
+					// while agy's session/prompt result reports cumulative 1_115_961 across all steps.
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: { sessionId, update: { sessionUpdate: "usage_update", used: 131_403, size: 1_000_000 } },
+					});
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } },
+					});
+					child.sendRpc({
+						jsonrpc: "2.0",
+						id: msg.id,
+						result: {
+							stopReason: "end_turn",
+							usage: {
+								inputTokens: 186_885,
+								outputTokens: 15_298,
+								cachedReadTokens: 913_778,
+								cachedWriteTokens: 0,
+								totalTokens: 1_115_961,
+							},
+						},
+					});
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		try {
+			const model = parseAgyModelsOutput("claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)")[0]!;
+			const quizTool = { name: "quiz", description: "Ask quiz", parameters: Type.Object({ q: Type.String() }) };
+			const ctx1 = normalizeContext({
+				systemPrompt: "Tutor",
+				messages: [{ role: "user", content: "Teach", timestamp: 1 }],
+				tools: [quizTool],
+			});
+
+			const first = await streamFn(model, ctx1, { sessionId: "chat-usage", reasoning: "medium" }).result();
+			assert.equal(first.stopReason, "toolUse");
+			assert.equal(first.usage.totalTokens, 120_000, "toolUse turn reports real per-step context occupancy");
+			assert.equal(first.usage.input, 120_000);
+
+			const toolCall = first.content.find((b) => b.type === "toolCall")!;
+			const toolResult: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: toolCall.id,
+				toolName: "quiz",
+				content: [{ type: "text", text: "ok" }],
+				isError: false,
+				timestamp: 2,
+			};
+			const second = await streamFn(model, { ...ctx1, messages: [...ctx1.messages, first, toolResult] }, { sessionId: "chat-usage", reasoning: "medium" }).result();
+			assert.equal(second.stopReason, "stop");
+			assert.equal(second.usage.totalTokens, 131_403, "multi-step completion must not report cumulative 1.1M sum");
+			assert.equal(second.usage.input + second.usage.output + second.usage.cacheRead + second.usage.cacheWrite, 131_403);
+		} finally {
+			for (const c of children) c.kill();
+		}
+	});
+
+	it("evicts oldest idle ACP processes when live-process cap is exceeded", async () => {
+		const prevMax = antigravityMaxLiveProcesses.current;
+		antigravityMaxLiveProcesses.current = 2;
+		const children: FakeAcpChild[] = [];
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			const idx = children.length;
+			children.push(child);
+			const sessionId = `acp-lru-${idx + 1}`;
+			child.onRpcMessage = (msg) => {
+				if (msg.method === "initialize") child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				if (msg.method === "session/new") child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				if (msg.method === "session/set_config_option") child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				if (msg.method === "session/prompt") {
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `ok-${idx}` } } },
+					});
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		try {
+			const model = parseAgyModelsOutput("gemini-4-neon-high\tGemini 4 Neon (High)")[0]!;
+			for (let i = 0; i < 3; i++) {
+				const res = await streamFn(model, normalizeContext({ messages: [{ role: "user", content: `msg-${i}`, timestamp: i + 1 }] }), { sessionId: `lru-sess-${i}`, reasoning: "high" }).result();
+				assert.equal(res.stopReason, "stop");
+			}
+			assert.equal(children.length, 3);
+			assert.equal(children[0]!.exitCode, 0, "oldest idle process evicted and killed");
+			assert.equal(children[1]!.exitCode, null);
+			assert.equal(children[2]!.exitCode, null);
+		} finally {
+			antigravityMaxLiveProcesses.current = prevMax;
 			for (const c of children) c.kill();
 		}
 	});

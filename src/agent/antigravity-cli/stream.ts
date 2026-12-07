@@ -145,6 +145,18 @@ class AntigravityTurn {
 		}
 	}
 
+	setStepContextUsage(tokens: number | undefined): void {
+		if (this.finished || typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return;
+		this.output.usage = {
+			...this.output.usage,
+			input: tokens,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: tokens,
+		};
+	}
+
 	pushThinkingDelta(delta: string): void {
 		if (!delta || this.finished) return;
 		this.ensureStarted();
@@ -200,7 +212,11 @@ class AntigravityTurn {
 		this.stream.end();
 	}
 
-	complete(stopReason: StopReason, usageRaw?: Record<string, unknown>): void {
+	complete(
+		stopReason: StopReason,
+		usageRaw?: Record<string, unknown>,
+		stepContext?: { turnContextUsed?: number; latestContextUsed?: number; multiStepToolCount: number },
+	): void {
 		if (this.finished) return;
 		this.ensureStarted();
 		this.closeThinking();
@@ -210,17 +226,36 @@ class AntigravityTurn {
 			const output = typeof usageRaw.outputTokens === "number" ? usageRaw.outputTokens : 0;
 			const cacheRead = typeof usageRaw.cachedReadTokens === "number" ? usageRaw.cachedReadTokens : 0;
 			const cacheWrite = typeof usageRaw.cachedWriteTokens === "number" ? usageRaw.cachedWriteTokens : 0;
-			const total = typeof usageRaw.totalTokens === "number"
+			const rawTotal = typeof usageRaw.totalTokens === "number"
 				? usageRaw.totalTokens
 				: input + output + cacheRead + cacheWrite;
-			this.output.usage = {
-				...this.output.usage,
-				input,
-				output,
-				cacheRead,
-				cacheWrite,
-				totalTokens: total,
-			};
+			// `agy acp` returns cumulative multi-step usage on `session/prompt` results
+			// when multiple MCP tool rounds occurred inside one prompt. LearnHarness reads
+			// AssistantMessage.usage as single-request context occupancy (meter + compaction
+			// trigger), so prefer `usage_update.used` whenever `result.usage` is cumulative.
+			const turnUsed = stepContext?.turnContextUsed;
+			const latestUsed = stepContext?.latestContextUsed;
+			const toolSteps = stepContext?.multiStepToolCount ?? 0;
+			const cumulativeOverTurn = toolSteps > 0 && turnUsed !== undefined && rawTotal > turnUsed;
+			const cumulativeOverSession = toolSteps >= 2 && turnUsed === undefined && latestUsed !== undefined && rawTotal > latestUsed * 2;
+			if (cumulativeOverTurn) {
+				this.setStepContextUsage(turnUsed);
+			} else if (cumulativeOverSession) {
+				this.setStepContextUsage(latestUsed);
+			} else if (rawTotal > 0) {
+				this.output.usage = {
+					...this.output.usage,
+					input,
+					output,
+					cacheRead,
+					cacheWrite,
+					totalTokens: rawTotal,
+				};
+			} else if (turnUsed !== undefined) {
+				this.setStepContextUsage(turnUsed);
+			}
+		} else if (stepContext?.turnContextUsed !== undefined) {
+			this.setStepContextUsage(stepContext.turnContextUsed);
 		}
 		if (stopReason === "aborted") {
 			this.fail(ABORT_MESSAGE, "aborted");
@@ -274,6 +309,9 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 	private committedRawCount = 0;
 	private latestMessages: Message[] = [];
 	private contextWindow: number | undefined;
+	private latestContextUsed: number | undefined;
+	private turnContextUsed: number | undefined;
+	private promptToolSteps = 0;
 	private acpSessionId: string | null = null;
 	private currentModelId = "";
 	private currentEffort: string | null = null;
@@ -451,6 +489,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.toolCallIds = [];
 		this.workerOwner = undefined;
 		this.turn = turn;
+		this.turnContextUsed = undefined;
 		this.onEmptyFallback = onEmptyFallback;
 		this.turn.setContextWindow(this.contextWindow);
 		this.committedConversation = structuredClone(conversationForReuse(messages));
@@ -479,6 +518,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.parkedAtMs = 0;
 		this.workerOwner = undefined;
 		this.turn = turn;
+		this.turnContextUsed = undefined;
 		this.onEmptyFallback = onEmptyFallback;
 		this.turn.setContextWindow(this.contextWindow);
 		const delta = messages.slice(this.committedRawCount);
@@ -562,6 +602,8 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 	private async runPrompt(promptBlocks: AcpPromptBlock[]): Promise<void> {
 		if (!this.acpSessionId || this.disposed || this.promptInFlight) return;
 		this.promptInFlight = true;
+		this.turnContextUsed = undefined;
+		this.promptToolSteps = 0;
 		try {
 			const result = await this.client.request<{ stopReason?: string; usage?: Record<string, unknown> }>(
 				"session/prompt",
@@ -594,7 +636,11 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			}
 
 			this.onEmptyFallback = undefined;
-			this.turn.complete(mapStopReason(result?.stopReason), result?.usage);
+			this.turn.complete(mapStopReason(result?.stopReason), result?.usage, {
+				turnContextUsed: this.turnContextUsed,
+				latestContextUsed: this.latestContextUsed,
+				multiStepToolCount: this.promptToolSteps,
+			});
 			const updatedConv = conversationForReuse([...rawMessages, this.turn.getMessage()]);
 			this.committedConversation = structuredClone(updatedConv);
 			this.committedRawCount = rawMessages.length + 1;
@@ -622,6 +668,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.admitted = pending;
 		this.toolCallIds = pending.map((c) => c.id);
 		this.parkedAtMs = Date.now();
+		this.promptToolSteps++;
 		this.onEmptyFallback = undefined;
 		this.turn.admit(calls);
 		this.committedConversation = structuredClone(conversationForReuse([...this.latestMessages, this.turn.getMessage()]));
@@ -699,6 +746,14 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 				if (typeof size === "number" && Number.isSafeInteger(size) && size > 0) {
 					this.contextWindow = size;
 					this.turn.setContextWindow(size);
+				}
+				const used = update.used;
+				if (typeof used === "number" && Number.isSafeInteger(used) && used > 0) {
+					this.latestContextUsed = used;
+					if (!this.turn.finished) {
+						this.turnContextUsed = used;
+						this.turn.setStepContextUsage(used);
+					}
 				}
 				break;
 			}

@@ -6,8 +6,10 @@ export type AntigravityLiveProcess = {
 };
 
 export const ANTIGRAVITY_LIVE_PROCESS_IDLE_TIMEOUT_MS = 30 * 60_000;
+export const ANTIGRAVITY_MAX_LIVE_PROCESSES = 6;
 
 export const antigravityLiveProcessIdleTimeoutMs = { current: ANTIGRAVITY_LIVE_PROCESS_IDLE_TIMEOUT_MS };
+export const antigravityMaxLiveProcesses = { current: ANTIGRAVITY_MAX_LIVE_PROCESSES };
 
 const STORE_KEY = Symbol.for("lh.antigravity-cli.live-processes");
 
@@ -21,12 +23,20 @@ function store(): Map<AntigravityLiveProcess, NodeJS.Timeout> {
 
 export function addAntigravityLiveProcess(process: AntigravityLiveProcess): void {
 	removeAntigravityLiveProcess(process);
+	const map = store();
+	const max = Math.max(1, antigravityMaxLiveProcesses.current);
+	while (map.size >= max) {
+		const oldest = map.keys().next().value;
+		if (!oldest) break;
+		removeAntigravityLiveProcess(oldest);
+		oldest.kill();
+	}
 	const timer = setTimeout(() => {
 		removeAntigravityLiveProcess(process);
 		process.kill();
 	}, antigravityLiveProcessIdleTimeoutMs.current);
 	timer.unref();
-	store().set(process, timer);
+	map.set(process, timer);
 }
 
 function hasSameIds(ids: string[], otherIds: string[]): boolean {
