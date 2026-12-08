@@ -35,8 +35,9 @@ import {
 } from "./live-processes.ts";
 import {
 	createAntigravityToolBridge,
-	isAllowedLearnHarnessMcpTool,
+	isAllowedLearnHarnessPermissionToolCall,
 	type AntigravityPendingToolCall,
+	type AntigravityPermissionToolCall,
 	type AntigravityToolBridge,
 } from "./tool-bridge.ts";
 import { toAcpPromptBlocks, toColdReplayPromptBlocks, type AcpPromptBlock } from "./transcript.ts";
@@ -766,7 +767,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			return;
 		}
 		const reqParams = (params ?? {}) as {
-			toolCall?: { name?: string };
+			toolCall?: AntigravityPermissionToolCall;
 			options?: Array<{ optionId?: string; kind?: string }>;
 		};
 		const options = reqParams.options ?? [];
@@ -785,8 +786,10 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			return;
 		}
 
-		const toolName = reqParams.toolCall?.name;
-		const allowed = isAllowedLearnHarnessMcpTool(toolName, this.bridge?.declaredToolNames ?? new Set());
+		const allowed = isAllowedLearnHarnessPermissionToolCall(
+			reqParams.toolCall,
+			this.bridge?.declaredToolNames ?? new Set(),
+		);
 		const chosen = allowed
 			? options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ?? options[0]
 			: denyOption;

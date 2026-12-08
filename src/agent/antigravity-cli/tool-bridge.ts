@@ -20,7 +20,10 @@ const PREFIXES = [
 	`mcp_${ANTIGRAVITY_BRIDGE_SERVER_NAME}_`,
 	`mcp__${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`,
 	`${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`,
+	`${ANTIGRAVITY_BRIDGE_SERVER_NAME}/`,
 ] as const;
+
+const CALL_MCP_TOOL_NAME = "call_mcp_tool";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
@@ -62,6 +65,12 @@ export function normalizeAntigravityToolName(name: string): string {
 	return name;
 }
 
+export type AntigravityPermissionToolCall = {
+	name?: string;
+	args?: unknown;
+	rawInput?: unknown;
+};
+
 /**
  * Only approve ACP permission prompts for LearnHarness MCP tools explicitly declared
  * for this turn. Built-in `agy` file/shell tools always fail closed.
@@ -69,9 +78,66 @@ export function normalizeAntigravityToolName(name: string): string {
 export function isAllowedLearnHarnessMcpTool(name: string | undefined, declaredToolNames: ReadonlySet<string>): boolean {
 	if (!name) return false;
 	const hasMcpPrefix = name.startsWith(`mcp_${ANTIGRAVITY_BRIDGE_SERVER_NAME}_`)
-		|| name.startsWith(`mcp__${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`);
+		|| name.startsWith(`mcp__${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`)
+		|| name.startsWith(`${ANTIGRAVITY_BRIDGE_SERVER_NAME}/`);
 	if (!hasMcpPrefix) return false;
 	return declaredToolNames.has(normalizeAntigravityToolName(name));
+}
+
+function extractCallMcpTarget(payload: unknown): { serverName?: string; toolName?: string } | null {
+	let parsed: unknown = payload;
+	if (typeof parsed === "string") {
+		try {
+			parsed = JSON.parse(parsed);
+		} catch {
+			return null;
+		}
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+	const record = parsed as Record<string, unknown>;
+	const rawServer = record.ServerName ?? record.serverName ?? record.server_name;
+	const rawTool = record.ToolName ?? record.toolName ?? record.tool_name;
+	const serverName = typeof rawServer === "string" ? rawServer : undefined;
+	const toolName = typeof rawTool === "string" ? rawTool : undefined;
+	if (serverName === undefined && toolName === undefined) return null;
+	return { serverName, toolName };
+}
+
+/**
+ * Validate an ACP `session/request_permission` toolCall payload against this turn's
+ * declared LearnHarness MCP tools. Supports both direct `mcp_learnharness_<tool>` names
+ * (agy <= 1.5.25) and the `call_mcp_tool` wrapper introduced in agy 1.5.26.
+ */
+export function isAllowedLearnHarnessPermissionToolCall(
+	toolCall: AntigravityPermissionToolCall | undefined,
+	declaredToolNames: ReadonlySet<string>,
+): boolean {
+	if (!toolCall?.name) return false;
+	if (isAllowedLearnHarnessMcpTool(toolCall.name, declaredToolNames)) return true;
+	if (toolCall.name !== CALL_MCP_TOOL_NAME) return false;
+
+	const rawTarget = extractCallMcpTarget(toolCall.rawInput);
+	const argsTarget = extractCallMcpTarget(toolCall.args);
+	if (!rawTarget && !argsTarget) return false;
+	if (
+		rawTarget?.serverName !== undefined
+		&& argsTarget?.serverName !== undefined
+		&& rawTarget.serverName !== argsTarget.serverName
+	) {
+		return false;
+	}
+	if (
+		rawTarget?.toolName !== undefined
+		&& argsTarget?.toolName !== undefined
+		&& rawTarget.toolName !== argsTarget.toolName
+	) {
+		return false;
+	}
+
+	const serverName = rawTarget?.serverName ?? argsTarget?.serverName;
+	const toolName = rawTarget?.toolName ?? argsTarget?.toolName;
+	if (serverName !== ANTIGRAVITY_BRIDGE_SERVER_NAME || !toolName) return false;
+	return declaredToolNames.has(normalizeAntigravityToolName(toolName));
 }
 
 function toMcpContent(block: TextContent | ImageContent): CallToolResult["content"][number] {

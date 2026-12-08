@@ -45,7 +45,11 @@ import {
 	createAntigravityStreamFunction,
 	type RunAntigravity,
 } from "../src/agent/antigravity-cli/stream.ts";
-import { isAllowedLearnHarnessMcpTool, normalizeAntigravityToolName } from "../src/agent/antigravity-cli/tool-bridge.ts";
+import {
+	isAllowedLearnHarnessMcpTool,
+	isAllowedLearnHarnessPermissionToolCall,
+	normalizeAntigravityToolName,
+} from "../src/agent/antigravity-cli/tool-bridge.ts";
 import { COLD_REPLAY_MAX_BYTES, toColdReplayPromptBlocks } from "../src/agent/antigravity-cli/transcript.ts";
 import { buildCompactionPrompt, COMPACTED_HISTORY_HEADER } from "../src/core/index.ts";
 import {
@@ -264,15 +268,96 @@ describe("Antigravity CLI (`agy`) discovery, auth, models, and security helpers"
 		resetAntigravityModelsCache();
 	});
 
-	it("strictly restricts permission auto-approval to declared LearnHarness MCP tools", () => {
-		const declared = new Set(["ask_question", "show_image"]);
+	it("strictly restricts permission auto-approval to declared LearnHarness MCP tools (legacy and agy 1.5.26 call_mcp_tool)", () => {
+		const declared = new Set(["ask_question", "show_image", "submit_findings"]);
 		assert.equal(normalizeAntigravityToolName("mcp_learnharness_ask_question"), "ask_question");
 		assert.equal(normalizeAntigravityToolName("mcp__learnharness__ask_question"), "ask_question");
+		assert.equal(normalizeAntigravityToolName("learnharness/submit_findings"), "submit_findings");
 		assert.equal(isAllowedLearnHarnessMcpTool("mcp_learnharness_ask_question", declared), true);
+		assert.equal(isAllowedLearnHarnessMcpTool("learnharness/submit_findings", declared), true);
 		assert.equal(isAllowedLearnHarnessMcpTool("mcp_learnharness_undeclared", declared), false);
 		assert.equal(isAllowedLearnHarnessMcpTool("run_command", declared), false);
 		assert.equal(isAllowedLearnHarnessMcpTool("write_to_file", declared), false);
 		assert.equal(isAllowedLearnHarnessMcpTool("ask_question", declared), false);
+
+		// agy 1.5.26+ wraps MCP calls in `call_mcp_tool` with ServerName/ToolName in rawInput/args.
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					args: { ServerName: "learnharness", ToolName: "submit_findings", Arguments: { propositions: [] } },
+					rawInput: { ServerName: "learnharness", ToolName: "submit_findings", Arguments: { propositions: [] } },
+				},
+				declared,
+			),
+			true,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					rawInput: { serverName: "learnharness", toolName: "ask_question" },
+				},
+				declared,
+			),
+			true,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					rawInput: JSON.stringify({ server_name: "learnharness", tool_name: "show_image" }),
+				},
+				declared,
+			),
+			true,
+		);
+		// Fail closed on foreign MCP servers, undeclared tools, missing server, or rawInput/args mismatch.
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					rawInput: { ServerName: "other_server", ToolName: "submit_findings" },
+				},
+				declared,
+			),
+			false,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					rawInput: { ServerName: "learnharness", ToolName: "undeclared" },
+				},
+				declared,
+			),
+			false,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					rawInput: { ToolName: "submit_findings" },
+				},
+				declared,
+			),
+			false,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{
+					name: "call_mcp_tool",
+					rawInput: { ServerName: "learnharness", ToolName: "submit_findings" },
+					args: { ServerName: "evil_server", ToolName: "submit_findings" },
+				},
+				declared,
+			),
+			false,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall({ name: "read_file", rawInput: { Path: "secret.txt" } }, declared),
+			false,
+		);
 	});
 
 	it("enforces bounded cold replay transfer ceiling while retaining latest learner turn", () => {
@@ -382,6 +467,32 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 						});
 						child.sendRpc({
 							jsonrpc: "2.0",
+							id: "perm-mcp-wrapped",
+							method: "session/request_permission",
+							params: {
+								toolCall: {
+									name: "call_mcp_tool",
+									args: { ServerName: "learnharness", ToolName: "ask_question", Arguments: { q: "2+2?" } },
+									rawInput: { ServerName: "learnharness", ToolName: "ask_question", Arguments: { q: "2+2?" } },
+								},
+								options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+							},
+						});
+						child.sendRpc({
+							jsonrpc: "2.0",
+							id: "perm-mcp-foreign",
+							method: "session/request_permission",
+							params: {
+								toolCall: {
+									name: "call_mcp_tool",
+									args: { ServerName: "filesystem", ToolName: "ask_question", Arguments: {} },
+									rawInput: { ServerName: "filesystem", ToolName: "ask_question", Arguments: {} },
+								},
+								options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+							},
+						});
+						child.sendRpc({
+							jsonrpc: "2.0",
 							method: "session/update",
 							params: { sessionId, update: { sessionUpdate: "usage_update", used: 100, size: 1_048_576 } },
 						});
@@ -460,8 +571,12 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 			const child = children[0]!;
 			const permBuiltin = child.stdinLines.find((m) => m.id === "perm-builtin") as { result?: { outcome?: { optionId?: string } } };
 			const permMcp = child.stdinLines.find((m) => m.id === "perm-mcp") as { result?: { outcome?: { optionId?: string } } };
+			const permMcpWrapped = child.stdinLines.find((m) => m.id === "perm-mcp-wrapped") as { result?: { outcome?: { optionId?: string } } };
+			const permMcpForeign = child.stdinLines.find((m) => m.id === "perm-mcp-foreign") as { result?: { outcome?: { optionId?: string } } };
 			assert.equal(permBuiltin?.result?.outcome?.optionId, "deny");
 			assert.equal(permMcp?.result?.outcome?.optionId, "allow");
+			assert.equal(permMcpWrapped?.result?.outcome?.optionId, "allow");
+			assert.equal(permMcpForeign?.result?.outcome?.optionId, "deny");
 
 			// Resume parked tool call in the SAME live ACP process!
 			const toolResult: ToolResultMessage = {
