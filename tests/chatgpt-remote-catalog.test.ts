@@ -196,3 +196,35 @@ test("POST /api/models recognizes Antigravity CLI without returning no-providers
 		fs.rmSync(fakeBin, { recursive: true, force: true });
 	}
 });
+
+test("POST /api/models still refreshes local Antigravity CLI when pi.dev fails, but returns 502 if only API shards fail", async (t) => {
+	connected = false;
+	process.env.OPENAI_API_KEY = "synthetic-openai-key";
+	const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-fallback-"));
+	fs.writeFileSync(path.join(fakeBin, process.platform === "win32" ? "agy.exe" : "agy"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	process.env.PATH = fakeBin;
+	process.env.HOME = fakeBin;
+	process.env.USERPROFILE = fakeBin;
+	process.env.APPDATA = fakeBin;
+	process.env.LOCALAPPDATA = fakeBin;
+	writeSettings({ version: 1, antigravityCli: { enabled: true } });
+
+	try {
+		t.mock.method(globalThis, "fetch", async () => {
+			throw new Error("simulated pi.dev outage");
+		});
+		const partialRes = await POST();
+		assert.equal(partialRes.status, 200);
+		const partialBody = (await partialRes.json()) as ModelCatalogRefreshResponse;
+		assert.ok(partialBody.catalog.models.some((m) => m.provider === "antigravity-cli"));
+
+		// Without any local refreshable provider, pi.dev failure returns 502.
+		writeSettings({ version: 1, antigravityCli: { enabled: false } });
+		const failRes = await POST();
+		assert.equal(failRes.status, 502);
+	} finally {
+		delete process.env.OPENAI_API_KEY;
+		fs.rmSync(SETTINGS_FILE, { force: true });
+		fs.rmSync(fakeBin, { recursive: true, force: true });
+	}
+});

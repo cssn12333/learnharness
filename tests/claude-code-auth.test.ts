@@ -188,6 +188,26 @@ describe("Claude Code Windows npm binary discovery and official auth", () => {
 		assert.equal(getOk.status, 200);
 		assert.deepEqual(await getOk.json(), { ok: true, auth: { loggedIn: true, authMethod: "claude.ai" } });
 
+		const getPending = await claudeCodeAuthResponse(
+			new Request("http://localhost:3000/api/claude-code/auth", {
+				headers: { "x-learnharness-claude-code": "1" },
+			}),
+			{
+				enabled: () => true,
+				findBinary: () => "/fake/claude",
+				inspect: async () => ({ state: "meets-minimum", version: "2.1.329", minimumVersion: "2.1.259" }),
+				readAuth: async () => ({ loggedIn: false, authMethod: "none" }),
+				loginPending: () => true,
+				loginUrl: () => "https://claude.ai/oauth/authorize?state=live",
+			},
+		);
+		assert.equal(getPending.status, 200);
+		assert.deepEqual(await getPending.json(), {
+			ok: true,
+			auth: { loggedIn: false, authMethod: "none", loginPending: true },
+			authUrl: "https://claude.ai/oauth/authorize?state=live",
+		});
+
 		const postLogin = await claudeCodeAuthResponse(
 			new Request("http://localhost:3000/api/claude-code/auth", {
 				method: "POST",

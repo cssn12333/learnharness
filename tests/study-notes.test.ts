@@ -368,4 +368,29 @@ describe("save_lesson_note, list_past_chats, read_past_chat tools & /api/chats/[
 			assert.match(fs.readFileSync(summaryOutcome.filePath, "utf8"), /Laplace ROC/);
 		}
 	});
+
+	it("read_past_chat advances pagination cleanly past a single line larger than 50KB", async () => {
+		const giantChat = stores.chatStore.createChat("Giant Line Session");
+		const hugeLine = "X".repeat(70_000);
+		stores.chatStore.saveMessages(giantChat.id, [
+			{ ...newUserMessage(`First line\n${hugeLine}\nFinal marker line`), id: "gl-u1" },
+		]);
+		const tools = pastChatTools({ currentChatId: "other-chat", chatStore: stores.chatStore });
+		const firstPage = await tools.read_past_chat!.execute("call-1", { chatId: giantChat.id });
+		const firstText = firstPage.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+		const nextOffsetMatch = /Use offset=(\d+) to continue\./.exec(firstText);
+		assert.ok(nextOffsetMatch, "first page should paginate before giant line");
+		const giantOffset = Number(nextOffsetMatch[1]);
+
+		const giantPage = await tools.read_past_chat!.execute("call-2", { chatId: giantChat.id, offset: giantOffset });
+		const giantText = giantPage.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+		assert.match(giantText, /\[line truncated\]/);
+		const afterGiantMatch = /Use offset=(\d+) to continue\./.exec(giantText);
+		assert.ok(afterGiantMatch, "oversized line must advance to following line");
+		assert.ok(Number(afterGiantMatch[1]) > giantOffset, "next offset must strictly advance past oversized line");
+
+		const tailPage = await tools.read_past_chat!.execute("call-3", { chatId: giantChat.id, offset: Number(afterGiantMatch[1]) });
+		const tailText = tailPage.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+		assert.match(tailText, /Final marker line/);
+	});
 });

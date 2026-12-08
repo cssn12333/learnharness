@@ -24,12 +24,25 @@ export async function GET() {
 export async function POST() {
 	initializeModelCatalog();
 	const before = modelCatalog().models;
-	let outcome: ModelCatalogRefreshOutcome;
-	try { outcome = await refreshModelCatalog(); }
-	catch { return Response.json({ error: "Model catalog refresh failed" }, { status: 502, headers }); }
-	await refreshConnectionCatalog(undefined, { force: true });
+	let outcome: ModelCatalogRefreshOutcome | null = null;
+	let remoteFailed = false;
+	try {
+		outcome = await refreshModelCatalog();
+	} catch {
+		remoteFailed = true;
+	}
+	await refreshConnectionCatalog(undefined, { force: true }).catch(() => {});
 	const catalog = modelCatalog();
-	if (JSON.stringify(catalog.models) !== JSON.stringify(before)) outcome = "updated";
-	else if (outcome === "no-providers" && hasRefreshableConnectionProvider()) outcome = "unchanged";
-	return Response.json({ outcome, catalog } satisfies ModelCatalogRefreshResponse, { headers });
+	const changed = JSON.stringify(catalog.models) !== JSON.stringify(before);
+	if (remoteFailed) {
+		if (!changed && !hasRefreshableConnectionProvider()) {
+			return Response.json({ error: "Model catalog refresh failed" }, { status: 502, headers });
+		}
+		outcome = changed ? "updated" : "unchanged";
+	} else if (changed) {
+		outcome = "updated";
+	} else if (outcome === "no-providers" && hasRefreshableConnectionProvider()) {
+		outcome = "unchanged";
+	}
+	return Response.json({ outcome: outcome ?? "unchanged", catalog } satisfies ModelCatalogRefreshResponse, { headers });
 }

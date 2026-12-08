@@ -87,15 +87,17 @@ export function LocaleProvider({
 			try {
 				let baseGeneral: GeneralSettings = currentGeneral ? { ...currentGeneral } : {};
 				if (currentGeneral === undefined) {
-					try {
-						const currentRes = await fetch("/api/settings", { cache: "no-store" });
-						if (currentRes.ok) {
-							const body = (await currentRes.json().catch(() => null)) as { settings?: { general?: GeneralSettings } | null } | null;
-							if (body?.settings?.general) baseGeneral = { ...body.settings.general };
-						}
-					} catch {
-						// Best-effort read before section PUT; proceed with language update.
+					const currentRes = await fetch("/api/settings", { cache: "no-store" });
+					if (!currentRes.ok) {
+						syncLocale(previous);
+						return false;
 					}
+					const body = (await currentRes.json().catch(() => null)) as { settings?: { general?: GeneralSettings } | null } | null;
+					if (!body || typeof body !== "object") {
+						syncLocale(previous);
+						return false;
+					}
+					if (body.settings?.general) baseGeneral = { ...body.settings.general };
 				}
 				const res = await fetch("/api/settings/general", {
 					method: "PUT",

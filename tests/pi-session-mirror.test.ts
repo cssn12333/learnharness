@@ -268,6 +268,21 @@ describe("Pi session JSONL mirror for CC Switch", () => {
 				force: true,
 			});
 			assert.equal(bootRes?.chatsScanned, 1);
+
+			// Repeated identical short user messages without explicit ids must both be mirrored.
+			const dupChat: ChatRecord = {
+				...chat,
+				id: "chat_dup_short_msg",
+				messages: [
+					{ role: "user", content: "继续", timestamp: 1 } as unknown as ChatRecord["messages"][number],
+					{ role: "user", content: "继续", timestamp: 2 } as unknown as ChatRecord["messages"][number],
+				],
+			};
+			const dupRes = mirrorChatToPiSession(dupChat, { dir });
+			const dupLines = fs.readFileSync(dupRes.filePath, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; id?: string; message?: { role?: string } });
+			const dupUsers = dupLines.filter((l) => l.type === "message" && l.message?.role === "user");
+			assert.equal(dupUsers.length, 2);
+			assert.notEqual(dupUsers[0]?.id, dupUsers[1]?.id);
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}

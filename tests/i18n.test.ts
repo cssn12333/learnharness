@@ -188,4 +188,52 @@ describe("LocaleProvider.setLocale", () => {
 			{ url: "/api/settings/general", method: "PUT", body: { autoUpdate: false, language: "zh" } },
 		]);
 	});
+
+	it("aborts and rolls back without overwriting general settings if GET /api/settings fails", async () => {
+		const dom = parseHTML("<html><head></head><body></body></html>");
+		Object.assign(globalThis, {
+			window: Object.assign(dom.window, { lh: { setLocale: () => {} } }),
+			document: dom.document,
+			CustomEvent: dom.window.CustomEvent,
+			IS_REACT_ACT_ENVIRONMENT: true,
+		});
+
+		const calls: string[] = [];
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const method = init?.method ?? "GET";
+			calls.push(`${method} ${url}`);
+			if (url === "/api/settings" && method === "GET") {
+				return new Response("upstream error", { status: 500 });
+			}
+			throw new Error(`Unexpected PUT after failed pre-read: ${method} ${url}`);
+		};
+
+		let switchResult: boolean | null = null;
+		let capturedLocale = "";
+		function Harness() {
+			const { locale, setLocale } = useLocale();
+			capturedLocale = locale;
+			return createElement("button", {
+				type: "button",
+				"data-testid": "switch-zh",
+				onClick: () => { void setLocale("zh").then((ok) => { switchResult = ok; }); },
+			}, locale);
+		}
+
+		host = dom.document.createElement("div");
+		dom.document.body.appendChild(host);
+		root = createRoot(host);
+		await act(async () => {
+			root!.render(createElement(LocaleProvider, { initialLocale: "en", children: createElement(Harness) }));
+		});
+		await act(async () => {
+			(host!.querySelector('[data-testid="switch-zh"]') as HTMLElement).click();
+			await new Promise((r) => setTimeout(r, 10));
+		});
+
+		assert.equal(switchResult, false);
+		assert.equal(capturedLocale, "en");
+		assert.deepEqual(calls, ["GET /api/settings"]);
+	});
 });

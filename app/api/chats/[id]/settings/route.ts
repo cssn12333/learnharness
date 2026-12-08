@@ -2,7 +2,9 @@ import {
 	clampChatLevel,
 	effectiveSettings,
 	getChat,
+	needsDynamicCatalogRefresh,
 	parseSettingsBody,
+	refreshConnectionCatalog,
 	stores,
 	validateChatSettings,
 } from "@/src/server";
@@ -26,13 +28,22 @@ import type { ChatSettings } from "@/src/core";
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
+	const existing = getChat(id);
+	if (!existing) return Response.json({ error: "Not found" }, { status: 404 });
 
 	const body = await req.json().catch(() => null);
 	const parsed = parseSettingsBody(body);
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
 
-	const verdict = validateChatSettings(parsed.settings);
+	const nextModel = parsed.settings.model;
+	const modelChanged = Boolean(
+		nextModel && (nextModel.provider !== existing.settings?.model?.provider || nextModel.id !== existing.settings?.model?.id),
+	);
+	if (modelChanged && needsDynamicCatalogRefresh(nextModel?.provider)) {
+		await refreshConnectionCatalog(nextModel!.provider);
+	}
+
+	const verdict = validateChatSettings(parsed.settings, existing.settings);
 	if (!verdict.ok) {
 		return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 	}

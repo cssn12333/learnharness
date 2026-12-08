@@ -24,6 +24,12 @@ import { customProviderAvailable } from "./custom-provider.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
+import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
+
+/** True for providers whose live model list is discovered dynamically outside static bundled catalogs. */
+export function needsDynamicCatalogRefresh(provider: string | undefined): boolean {
+	return isSubscriptionProvider(provider) || provider === ANTIGRAVITY_CLI_PROVIDER;
+}
 
 export async function refreshConnectionCatalog(provider?: string, options?: { force?: boolean }): Promise<void> {
 	await Promise.all([
@@ -202,8 +208,8 @@ export function toModelDto(model: Model<Api>): ModelDto {
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER ? null : model.maxTokens,
+		contextWindow: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_CLI_PROVIDER ? null : model.contextWindow,
+		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_CLI_PROVIDER ? null : model.maxTokens,
 	};
 }
 
@@ -219,7 +225,7 @@ export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
 	for (const provider of piModels().getProviders()) {
-		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER) continue;
+		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER || provider.id === ANTIGRAVITY_CLI_PROVIDER) continue;
 		for (const model of piModels().getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}
@@ -261,15 +267,18 @@ export type SettingsValidation =
  *  - thinkingLevel: must be in the resolved model's supported list —
  *    the model the picker writes against (settings.model, else config's
  *    prober/teacher pin; one controller, so the two specs share it). */
-export function validateChatSettings(settings: ChatSettings): SettingsValidation {
+export function validateChatSettings(settings: ChatSettings, stored?: ChatSettings): SettingsValidation {
 	const providers = connectionProviderIds();
 	if (settings.model) {
 		const { provider, id } = settings.model;
-		if (!providers.includes(provider)) {
-			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
-		}
-		if (!connectionModel(provider, id)) {
-			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
+		const unchanged = stored?.model?.provider === provider && stored?.model?.id === id;
+		if (!unchanged) {
+			if (!providers.includes(provider)) {
+				return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
+			}
+			if (!connectionModel(provider, id)) {
+				return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
+			}
 		}
 	}
 	// BYOK interlude (owner, 2026-09-22): thinking levels NEVER reject a

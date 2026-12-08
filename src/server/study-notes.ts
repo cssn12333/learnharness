@@ -23,13 +23,12 @@ import {
 } from "../core/index.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
-import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { guardSourcePath, isWithin, resolvePolicy, type ResolvedFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { isSensitivePath } from "../agent/tools/fs-shared.ts";
 import { desktopAPIAuthorized, subscriptionRequestOrigin } from "./desktop-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { providerKeyPresent } from "./keys.ts";
-import { refreshConnectionCatalog } from "./model-catalog.ts";
+import { needsDynamicCatalogRefresh, refreshConnectionCatalog } from "./model-catalog.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
@@ -302,6 +301,15 @@ export function writeLessonNote(chatId: string, input: SaveLessonNoteInput): Stu
 	};
 }
 
+function realPathOrLexical(rawPath: string): string {
+	const resolved = path.resolve(/* turbopackIgnore: true */ rawPath);
+	try {
+		return fs.realpathSync.native(/* turbopackIgnore: true */ resolved);
+	} catch {
+		return resolved;
+	}
+}
+
 export function discoverCourseNotesForChat(chatId: string): StudyNoteInfo[] {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return [];
@@ -320,6 +328,9 @@ export function discoverCourseNotesForChat(chatId: string): StudyNoteInfo[] {
 		dirs.add(path.resolve(/* turbopackIgnore: true */ appDir));
 	}
 
+	const allowedRoots = policy.restricted
+		? [realPathOrLexical(PATHS.data), ...policy.folders.map((f) => realPathOrLexical(expandHomePath(f)))]
+		: [];
 	const found: Array<StudyNoteInfo & { mtimeMs: number }> = [];
 	const seenFiles = new Set<string>();
 	for (const dir of dirs) {
@@ -334,11 +345,8 @@ export function discoverCourseNotesForChat(chatId: string): StudyNoteInfo[] {
 		for (const entry of entries) {
 			if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".md")) continue;
 			const fullPath = path.join(/* turbopackIgnore: true */ dir, entry.name);
-			let canonical = fullPath;
-			try {
-				canonical = fs.realpathSync.native(/* turbopackIgnore: true */ fullPath);
-			} catch { /* use lexical path */ }
-			if (policy.restricted && !isWithin(canonical, path.resolve(/* turbopackIgnore: true */ PATHS.data)) && !policy.folders.some((f) => isWithin(canonical, expandHomePath(f)))) {
+			const canonical = realPathOrLexical(fullPath);
+			if (policy.restricted && !allowedRoots.some((root) => isWithin(canonical, root))) {
 				continue;
 			}
 			if (seenFiles.has(canonical)) continue;
@@ -389,7 +397,7 @@ async function resolveSummaryEngine(chatId: string): Promise<{ engine?: PiEngine
 		resolveConversationSpec(record?.settings, resolveSlot(settings?.models?.strong)) ??
 		undefined;
 	if (!spec) return {};
-	if (isSubscriptionProvider(spec.provider)) {
+	if (needsDynamicCatalogRefresh(spec.provider)) {
 		await refreshConnectionCatalog(spec.provider);
 	}
 	if (!providerKeyPresent(spec.provider)) return {};

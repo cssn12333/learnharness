@@ -47,5 +47,9 @@ configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestCon
 // POST /api/custom-provider route re-syncs after every connect.
 syncCustomProvider();
 
-// Boot: incrementally mirror historical LearnHarness chats as Pi JSONL for CC Switch.
-syncPiSessionMirrorOnBoot();
+// Boot: incrementally mirror historical LearnHarness chats as Pi JSONL for CC Switch
+// off the synchronous module-import path so startup stays responsive.
+const bootMirrorTimer = setTimeout(() => {
+	syncPiSessionMirrorOnBoot();
+}, 0);
+bootMirrorTimer.unref?.();

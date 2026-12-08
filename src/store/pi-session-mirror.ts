@@ -284,12 +284,13 @@ export function mirrorChatToPiSession(
 	}
 
 	const assistantTextById = new Map<string, string>();
-	for (const msg of record.messages ?? []) {
-		const raw = msg as unknown as Record<string, unknown>;
+	const messages = record.messages ?? [];
+	for (let msgIdx = 0; msgIdx < messages.length; msgIdx++) {
+		const raw = messages[msgIdx] as unknown as Record<string, unknown>;
 		if (raw.role === "user") {
 			const msgId = typeof raw.id === "string" && raw.id.trim()
 				? raw.id
-				: createHash("sha256").update(JSON.stringify(raw.content ?? ""), "utf8").digest("hex").slice(0, 12);
+				: createHash("sha256").update(`${msgIdx}:${JSON.stringify(raw.content ?? "")}`, "utf8").digest("hex").slice(0, 12);
 			const entryId = toValidPiTreeId(`lh_user_${msgId}`);
 			const text = extractCleanText(raw.content);
 			if (text && !state.existingIds.has(entryId)) {

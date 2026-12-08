@@ -21,6 +21,19 @@ function formatSize(bytes: number): string {
 	return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)}KB` : `${bytes}B`;
 }
 
+function truncateUtf8Bytes(text: string, maxBytes: number): string {
+	if (maxBytes <= 0) return "";
+	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+	let lo = 0;
+	let hi = text.length;
+	while (lo < hi) {
+		const mid = Math.ceil((lo + hi) / 2);
+		if (Buffer.byteLength(text.slice(0, mid), "utf8") <= maxBytes) lo = mid;
+		else hi = mid - 1;
+	}
+	return text.slice(0, lo);
+}
+
 function sliceMarkdownBody(text: string, offset: number | undefined, limit: number | undefined): string {
 	const allLines = text.split("\n");
 	const totalLines = allLines.length;
@@ -28,18 +41,32 @@ function sliceMarkdownBody(text: string, offset: number | undefined, limit: numb
 	if (startLine >= totalLines) {
 		throw new Error(`Offset ${offset} is beyond end of session (${totalLines} lines total).`);
 	}
-	let selected = allLines.slice(startLine, limit !== undefined ? startLine + limit : totalLines);
+	const requested = allLines.slice(startLine, limit !== undefined ? startLine + limit : totalLines);
 	let truncatedBy: "lines" | "bytes" | null = null;
-	if (selected.length > MAX_LINES) {
-		selected = selected.slice(0, MAX_LINES);
-		truncatedBy = "lines";
-	}
-	if (Buffer.byteLength(selected.join("\n"), "utf8") > MAX_BYTES) {
-		while (selected.length > 0 && Buffer.byteLength(selected.join("\n"), "utf8") > MAX_BYTES) {
-			selected.pop();
+	const lineBounded = requested.length > MAX_LINES
+		? (truncatedBy = "lines", requested.slice(0, MAX_LINES))
+		: requested;
+
+	const selected: string[] = [];
+	let usedBytes = 0;
+	for (const line of lineBounded) {
+		const sepBytes = selected.length > 0 ? 1 : 0;
+		const lineBytes = Buffer.byteLength(line, "utf8");
+		if (usedBytes + sepBytes + lineBytes <= MAX_BYTES) {
+			selected.push(line);
+			usedBytes += sepBytes + lineBytes;
+		} else {
+			if (selected.length === 0) {
+				// Always consume at least one line so pagination makes forward progress on oversized lines.
+				const suffix = " ... [line truncated]";
+				const head = truncateUtf8Bytes(line, Math.max(0, MAX_BYTES - Buffer.byteLength(suffix, "utf8")));
+				selected.push(`${head}${suffix}`);
+			}
+			truncatedBy = "bytes";
+			break;
 		}
-		truncatedBy = "bytes";
 	}
+
 	if (truncatedBy === null) {
 		const remaining = totalLines - (startLine + selected.length);
 		if (remaining > 0) {
@@ -49,7 +76,9 @@ function sliceMarkdownBody(text: string, offset: number | undefined, limit: numb
 	}
 	const endLineDisplay = startLine + selected.length;
 	const reason = truncatedBy === "lines" ? `${MAX_LINES} line limit` : `${formatSize(MAX_BYTES)} limit`;
-	return `${selected.join("\n")}\n\n[Showing lines ${startLine + 1}-${endLineDisplay} of ${totalLines} (${reason}). Use offset=${endLineDisplay + 1} to continue.]`;
+	const hasMore = endLineDisplay < totalLines;
+	const continuation = hasMore ? ` Use offset=${endLineDisplay + 1} to continue.` : "";
+	return `${selected.join("\n")}\n\n[Showing lines ${startLine + 1}-${endLineDisplay} of ${totalLines} (${reason}).${continuation}]`;
 }
 
 const listPastChatsInput = Type.Object({
@@ -104,28 +133,38 @@ export function pastChatTools(ctx: PastChatsToolContext): Record<string, AgentTo
 					.filter((summary) => summary.id !== ctx.currentChatId)
 					.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-				const enriched = candidates.map((summary) => {
+				const withFolder = candidates.map((summary) => {
 					const folder = ctx.folderNameForChat?.(summary.id);
-					const record = ctx.chatStore.getChat(summary.id);
-					const files = record ? extractAttachedPaths(record.messages).map(filePathLabel) : [];
 					const sameFolder = Boolean(currentFolder && folder && folder === currentFolder);
-					return { summary, folder, files, sameFolder };
+					return { summary, folder, sameFolder };
 				});
 
-				const filtered = q
-					? enriched.filter(({ summary, folder, files }) =>
-						summary.title.toLowerCase().includes(q)
-						|| (folder?.toLowerCase().includes(q) ?? false)
-						|| files.some((file) => file.toLowerCase().includes(q)),
-					)
-					: enriched;
-
-				filtered.sort((a, b) => {
+				withFolder.sort((a, b) => {
 					if (a.sameFolder !== b.sameFolder) return a.sameFolder ? -1 : 1;
 					return b.summary.updatedAt.localeCompare(a.summary.updatedAt);
 				});
 
-				const shown = filtered.slice(0, maxItems);
+				const attachFiles = (entry: (typeof withFolder)[number]) => {
+					const record = ctx.chatStore.getChat(entry.summary.id);
+					const files = record ? extractAttachedPaths(record.messages).map(filePathLabel) : [];
+					return { ...entry, files };
+				};
+
+				let filteredTotal = withFolder.length;
+				let shown: Array<(typeof withFolder)[number] & { files: string[] }>;
+				if (!q) {
+					shown = withFolder.slice(0, maxItems).map(attachFiles);
+				} else {
+					const matched = withFolder
+						.map(attachFiles)
+						.filter(({ summary, folder, files }) =>
+							summary.title.toLowerCase().includes(q)
+							|| (folder?.toLowerCase().includes(q) ?? false)
+							|| files.some((file) => file.toLowerCase().includes(q)),
+						);
+					filteredTotal = matched.length;
+					shown = matched.slice(0, maxItems);
+				}
 				if (shown.length === 0) {
 					return q
 						? `No past sessions matched "${query?.trim()}".`
@@ -143,7 +182,7 @@ export function pastChatTools(ctx: PastChatsToolContext): Record<string, AgentTo
 					return `${index + 1}. ${summary.title} (${tags.join(", ")}) — id: ${summary.id}`;
 				});
 
-				return `${shown.length} past session(s)${filtered.length > shown.length ? ` (showing first ${shown.length} of ${filtered.length})` : ""}:\n${lines.join("\n")}`;
+				return `${shown.length} past session(s)${filteredTotal > shown.length ? ` (showing first ${shown.length} of ${filteredTotal})` : ""}:\n${lines.join("\n")}`;
 			}),
 		},
 		read_past_chat: {

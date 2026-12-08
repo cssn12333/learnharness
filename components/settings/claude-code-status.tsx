@@ -144,6 +144,34 @@ export function ClaudeCodeInstallationStatus() {
 			? t("Opening Claude browser sign-in… finish login in your browser.", "正在打开 Claude 浏览器登录……请在浏览器中完成授权。")
 			: t("Signing out of Claude Code…", "正在退出 Claude Code 登录…"));
 		setAuthUrl(null);
+		let pollTimer: ReturnType<typeof setInterval> | undefined;
+		const stopPolling = () => {
+			if (pollTimer !== undefined) {
+				clearInterval(pollTimer);
+				pollTimer = undefined;
+			}
+		};
+		if (action === "login") {
+			pollTimer = setInterval(() => {
+				if (controller.signal.aborted) {
+					stopPolling();
+					return;
+				}
+				void fetch("/api/claude-code/auth", {
+					cache: "no-store",
+					headers: { "x-learnharness-claude-code": "1" },
+					signal: controller.signal,
+				})
+					.then((res) => (res.ok ? res.json() : null))
+					.then((payload: { authUrl?: string } | null) => {
+						if (!controller.signal.aborted && payload?.authUrl) {
+							setAuthUrl(payload.authUrl);
+							stopPolling();
+						}
+					})
+					.catch(() => { /* ignore transient poll errors */ });
+			}, 1_200);
+		}
 		try {
 			const response = await fetch("/api/claude-code/auth", {
 				method: "POST",
@@ -151,6 +179,7 @@ export function ClaudeCodeInstallationStatus() {
 				body: JSON.stringify(action === "login" && force ? { action, force: true } : { action }),
 				signal: controller.signal,
 			});
+			stopPolling();
 			const body = await response.json().catch(() => ({})) as { ok?: boolean; auth?: ClaudeCodeAuthStatus | null; authUrl?: string; error?: string; alreadyLoggedIn?: boolean };
 			if (controller.signal.aborted) return;
 			if (body.authUrl) setAuthUrl(body.authUrl);
@@ -170,6 +199,7 @@ export function ClaudeCodeInstallationStatus() {
 		} catch {
 			if (!controller.signal.aborted) setAuthMessage(t("Claude Code authentication request failed.", "Claude Code 认证请求失败。"));
 		} finally {
+			stopPolling();
 			if (!controller.signal.aborted) setAuthBusy(false);
 		}
 	};

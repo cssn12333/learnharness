@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import { PATHS } from "../../config.ts";
 import type { ChatRecord } from "../core/contracts.ts";
 import { chatStore } from "../store/chats.ts";
 import {
@@ -13,6 +15,19 @@ const BOOT_SYNC_KEY = Symbol.for("lh.piMirrorBootSynced");
 export function loadAllChatsForPiMirror(
 	store: Pick<typeof chatStore, "listChats" | "getChat"> = chatStore,
 ): ChatRecord[] {
+	if (store === chatStore) {
+		try {
+			const files = fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats).filter((f) => f.endsWith(".json"));
+			const records: ChatRecord[] = [];
+			for (const file of files) {
+				const rec = store.getChat(file.slice(0, -5));
+				if (rec) records.push(rec);
+			}
+			return records;
+		} catch {
+			return [];
+		}
+	}
 	const summaries = store.listChats();
 	const records: ChatRecord[] = [];
 	for (const summary of summaries) {

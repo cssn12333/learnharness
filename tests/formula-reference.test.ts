@@ -21,6 +21,7 @@ const {
 	clampChatLevel,
 	parseAgentSettingsBody,
 	parseSettingsBody,
+	validateChatSettings,
 } = await import("../src/server/index.ts");
 const { formulaReferenceRule } = await import("../src/agent/teacher-agent.ts");
 const { composeFormulaReference } = await import("../components/settings/agent-section.tsx");
@@ -99,5 +100,18 @@ describe("3-mode question formula reference (off / sheet / exact)", () => {
 			...prev,
 			formulaReference: { mode: "exact" },
 		});
+	});
+
+	it("validateChatSettings allows changing formulaMode when chat model pin is unchanged from an unavailable provider", () => {
+		const stored = { model: { provider: "chatgpt", id: "gpt-offline-pin" }, thinkingLevel: "medium" as const };
+		const verdict = validateChatSettings({ ...stored, formulaMode: "sheet" }, stored);
+		assert.deepEqual(verdict, { ok: true });
+
+		// Switching to a NEW unavailable model still fails validation.
+		const changedVerdict = validateChatSettings(
+			{ model: { provider: "chatgpt", id: "gpt-other-missing" }, formulaMode: "sheet" },
+			stored,
+		);
+		assert.equal(changedVerdict.ok, false);
 	});
 });

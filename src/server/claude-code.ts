@@ -1,4 +1,4 @@
-import { isClaudeLoginPending, cancelClaudeAuthLogin, readClaudeAuthStatus, runClaudeAuthLogout, startClaudeAuthLogin } from "../agent/claude-code/auth.ts";
+import { isClaudeLoginPending, cancelClaudeAuthLogin, currentClaudeLoginUrl, readClaudeAuthStatus, runClaudeAuthLogout, startClaudeAuthLogin } from "../agent/claude-code/auth.ts";
 import { getClaudeBinary } from "../agent/claude-code/binary.ts";
 import { inspectClaudeInstallation } from "../agent/claude-code/installation.ts";
 import type { ClaudeCodeAuthStatus, ClaudeCodeStatus } from "../core/contracts/claude-code.ts";
@@ -73,6 +73,7 @@ export async function claudeCodeAuthResponse(
 		runLogout?: typeof runClaudeAuthLogout;
 		cancelLogin?: () => boolean;
 		loginPending?: () => boolean;
+		loginUrl?: () => string | undefined;
 		trustedMutation?: (req: Request) => boolean;
 	} = {},
 ): Promise<Response> {
@@ -100,9 +101,12 @@ export async function claudeCodeAuthResponse(
 
 	if (method === "GET") {
 		const auth = (await readAuth(binary).catch(() => null)) ?? { loggedIn: false, authMethod: "none" };
+		const pending = pendingFn();
+		const authUrl = pending ? (deps.loginUrl ?? currentClaudeLoginUrl)() : undefined;
 		return Response.json({
 			ok: true,
-			auth: { ...auth, ...(pendingFn() ? { loginPending: true } : {}) },
+			auth: { ...auth, ...(pending ? { loginPending: true } : {}) },
+			...(authUrl ? { authUrl } : {}),
 		}, { headers: HEADERS });
 	}
 
