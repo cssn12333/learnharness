@@ -27,6 +27,7 @@ import { listJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
 import type { JobRecord } from "../core/contracts.ts";
+import { deriveExtractionProgress, type JobProgress } from "../core/job-progress.ts";
 
 export {
 	abortExtraction,
@@ -74,6 +75,8 @@ export interface ActivityExtraction {
 	title: string;
 	phase: ExtractionPhase;
 	startedAt: number;
+	/** Deterministic stage + chunk progress, plus live LLM streaming state. */
+	progress?: JobProgress;
 }
 
 /** The dock's whole world in one payload: every running process, every view.
@@ -120,6 +123,7 @@ export function activityFeed(): {
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,
+		progress: deriveExtractionProgress(run.phase, run.part, run.live),
 	}));
 	// A native createBackgroundTool job already owns its worker row and durable END.
 	// Acceptance and job linkage are synchronous, so the queued→running bridge

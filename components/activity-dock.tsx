@@ -3,9 +3,22 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { CallUsage, JobKind, JobRecord, UiLocale } from "@/src/core";
+import type { CallUsage, JobKind, JobProgress, JobRecord, UiLocale } from "@/src/core";
 import { trLocale, useLocale, useT } from "@/components/i18n";
-import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
+import {
+	deriveBuiltinJobProgress,
+	deriveExtractionProgress,
+	derivePluginWorkerProgress,
+	extractionPhaseLabel,
+	formatLiveHint,
+	formatProgressUnit,
+	isModelsRefusal,
+	isProviderKeyRefusal,
+	stageLabelOf,
+	subscriptionLabel,
+	subscriptionLabels,
+} from "@/src/core";
+import { BackgroundProgressBar, BackgroundStageStepper } from "@/components/background-progress";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 
@@ -67,6 +80,7 @@ export interface FeedExtraction {
 	title: string;
 	phase: string;
 	startedAt: number;
+	progress?: JobProgress;
 }
 
 export interface FeedPluginWorker {
@@ -210,6 +224,8 @@ export interface ActivityBlob {
 	model?: string;
 	/** Model calls made so far, when usage is reported. */
 	steps?: number;
+	/** Stage / deterministic progress + live streaming telemetry. */
+	progress: JobProgress;
 }
 
 /** Merge the feed into one oldest-first blob list (the stable blob order). */
@@ -260,6 +276,17 @@ export function toBlobs(feed: ActivityFeed, locale: UiLocale = "en"): ActivityBl
 					: (job.activity ?? ""),
 			model: usage?.model,
 			steps: usage?.steps,
+			progress:
+				job.progress ??
+				deriveBuiltinJobProgress(job.kind, job.activity, {
+					steps: usage?.steps,
+					hasImageOrPdf:
+						job.kind === "visual" &&
+						Boolean(
+							(job.input as { image?: unknown; pdf?: unknown } | undefined)?.image ||
+								(job.input as { image?: unknown; pdf?: unknown } | undefined)?.pdf,
+						),
+				}),
 		};
 	});
 	for (const task of feed.pluginWorkers ?? []) {
@@ -274,6 +301,7 @@ export function toBlobs(feed: ActivityFeed, locale: UiLocale = "en"): ActivityBl
 			activity: task.activity ?? task.status,
 			model: task.usage?.model ?? `${task.model.provider}:${task.model.id}`,
 			steps: task.usage?.steps,
+			progress: derivePluginWorkerProgress(task.status, task.activity, task.usage?.steps),
 		});
 	}
 	for (const run of feed.extractions) {
@@ -288,6 +316,7 @@ export function toBlobs(feed: ActivityFeed, locale: UiLocale = "en"): ActivityBl
 			cost: null, // extraction runs don't ride the money channel (v1)
 			context: null,
 			activity: "",
+			progress: run.progress ?? deriveExtractionProgress(run.phase, run.part),
 		});
 	}
 	blobs.sort((a, b) => a.startedAt - b.startedAt);
@@ -429,11 +458,11 @@ function ActivityBlobRow({
 	abortState: AbortState | undefined;
 	onAbort: () => void;
 }) {
-	const t = useT();
+	const { locale, t } = useLocale();
 	const Icon = blob.process === "extraction" ? WaypointsIcon : (blob.jobKind && KIND_ICON[blob.jobKind]) || BotIcon;
 	const label =
 		blob.process === "extraction"
-			? t(`Extraction — ${blob.phase ?? "running"}`, `知识提取 — ${blob.phase ?? "运行中"}`)
+			? extractionPhaseLabel(blob.phase, locale)
 			: blob.jobKind === "research"
 				? t("Researcher", "检索助手")
 				: blob.jobKind === "demo"
@@ -445,6 +474,14 @@ function ActivityBlobRow({
 							: blob.jobKind === "plugin"
 								? t("Plugin worker", "插件任务")
 								: t("Sub-agent", "子智能体");
+	const liveHint = blob.progress.live ? formatLiveHint(blob.progress.live, locale) : null;
+	const faceStatus = liveHint
+		? blob.process === "extraction"
+			? `${stageLabelOf("extraction", undefined, blob.progress, locale)} · ${liveHint}`
+			: liveHint
+		: blob.activity || label;
+	const faceStatusTitle = liveHint && blob.activity ? `${liveHint} (${blob.activity})` : faceStatus;
+	const unitSummary = blob.progress.unit ? formatProgressUnit(blob.progress.unit, locale) : null;
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}
@@ -460,20 +497,29 @@ function ActivityBlobRow({
 				>
 					<Icon className="size-3.5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
-						<span className="block truncate font-medium text-card-foreground" title={blob.title}>
-							{blob.title}
+						<span className="flex items-center gap-2">
+							<span className="min-w-0 flex-1 truncate font-medium text-card-foreground" title={blob.title}>
+								{blob.title}
+							</span>
+							<span className="flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
+								<span data-testid="activity-blob-cost">{planCostLabel(blob.cost, subscriptionLabel(blob.model))}</span>
+								<span data-testid="activity-blob-elapsed">{formatElapsed(now - blob.startedAt)}</span>
+							</span>
 						</span>
-						{blob.activity ? (
-							<span className="block truncate text-muted-foreground" title={blob.activity}>
-								{blob.activity}
+						{liveHint || blob.activity ? (
+							<span className="block truncate text-muted-foreground" title={faceStatusTitle}>
+								{faceStatus}
 							</span>
 						) : (
 							<span className="block truncate text-muted-foreground/80">{label}</span>
 						)}
-					</span>
-					<span className="flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
-						<span data-testid="activity-blob-cost">{planCostLabel(blob.cost, subscriptionLabel(blob.model))}</span>
-						<span data-testid="activity-blob-elapsed">{formatElapsed(now - blob.startedAt)}</span>
+						<BackgroundProgressBar
+							process={blob.process}
+							jobKind={blob.jobKind}
+							progress={blob.progress}
+							locale={locale}
+							variant="compact"
+						/>
 					</span>
 				</button>
 				{/* The explicit END always on the blob's face (SCOPE) — the popover
@@ -505,7 +551,26 @@ function ActivityBlobRow({
 						</span>
 					</div>
 					<div className="flex flex-col gap-1 text-muted-foreground">
+						<BackgroundStageStepper
+							process={blob.process}
+							jobKind={blob.jobKind}
+							progress={blob.progress}
+							locale={locale}
+						/>
+						{liveHint && <div className="break-words text-card-foreground/90">{liveHint}</div>}
 						{blob.activity && <div className="break-words">{blob.activity}</div>}
+						{blob.progress.determinate && blob.progress.percent !== undefined && (
+							<div className="flex justify-between gap-2">
+								<span>{t("Progress", "进度")}</span>
+								<span className="tabular-nums text-card-foreground">{blob.progress.percent}%</span>
+							</div>
+						)}
+						{unitSummary && (
+							<div className="flex justify-between gap-2">
+								<span>{t("Items", "处理进度")}</span>
+								<span className="tabular-nums text-card-foreground">{unitSummary}</span>
+							</div>
+						)}
 						<div className="flex justify-between gap-2">
 							<span>{t("Cost", "花费")}</span>
 							<span className="tabular-nums text-card-foreground">
