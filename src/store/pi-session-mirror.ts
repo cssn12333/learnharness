@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CallUsage, ChatRecord } from "../core/contracts.ts";
+import type { CallUsage, ChatRecord, JobRecord } from "../core/contracts.ts";
 import type { UserSettings } from "../core/settings.ts";
 
 const PI_TREE_ID_MAX_BYTES = 256;
@@ -405,12 +405,100 @@ export function mirrorChatToPiSession(
 	return { filePath, appended: lines.length, skipped: false };
 }
 
+/** Strictly append new Pi session entries for a background job without ever rewriting earlier lines. */
+export function mirrorJobToPiSession(
+	job: JobRecord,
+	options: PiMirrorOptions = {},
+): PiChatMirrorResult {
+	const { dir } = resolvePiMirrorDir(options);
+	if (!isValidPiTreeId(job.chatId) || !isValidPiTreeId(job.id) || !job.usage) {
+		return { filePath: "", appended: 0, skipped: true };
+	}
+
+	const filePath = path.join(/* turbopackIgnore: true */ dir, `${job.chatId}.jsonl`);
+	const state = scanExistingMirror(filePath);
+	const lines: string[] = [];
+	const fallbackIso = toIsoTimestamp(job.createdAt, new Date().toISOString());
+	const jobIso = toIsoTimestamp(job.updatedAt, fallbackIso);
+	const tsMs = Date.parse(jobIso);
+	const { provider, model } = splitPiModel(job.usage.model);
+	let lastId = state.lastTreeId;
+
+	const emitHeaderIfNeeded = () => {
+		if (state.hasHeader) return;
+		state.hasHeader = true;
+		lines.push(JSON.stringify({
+			type: "session",
+			version: 3,
+			id: job.chatId,
+			timestamp: fallbackIso,
+			cwd: "LearnHarness",
+		}));
+	};
+
+	const appendUsageLine = (entryId: string, tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }) => {
+		const totalTokens = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+		if (totalTokens <= 0 || state.existingIds.has(entryId)) return;
+		emitHeaderIfNeeded();
+		state.existingIds.add(entryId);
+		lines.push(JSON.stringify({
+			type: "message",
+			id: entryId,
+			parentId: lastId,
+			timestamp: jobIso,
+			message: {
+				role: "assistant",
+				provider,
+				model,
+				stopReason: "stop",
+				...(Number.isFinite(tsMs) ? { timestamp: tsMs } : {}),
+				content: [],
+				usage: {
+					input: tokens.input,
+					output: tokens.output,
+					cacheRead: tokens.cacheRead,
+					cacheWrite: tokens.cacheWrite,
+					totalTokens,
+				},
+			},
+		}));
+		lastId = entryId;
+	};
+
+	const calls = job.usage.calls;
+	if (Array.isArray(calls) && calls.length > 0) {
+		for (let i = 0; i < calls.length; i++) {
+			const call = calls[i];
+			if (!call) continue;
+			appendUsageLine(toValidPiTreeId(`lh_job_${job.id}_c${i}`), stepTokens(call));
+		}
+	} else if (job.status !== "running") {
+		appendUsageLine(toValidPiTreeId(`lh_job_${job.id}_agg`), stepTokens({
+			inputTokens: job.usage.inputTokens,
+			outputTokens: job.usage.outputTokens,
+			cacheReadTokens: job.usage.cacheReadTokens,
+			cacheWriteTokens: job.usage.cacheWriteTokens,
+			reasoningTokens: job.usage.reasoningTokens,
+		}));
+	}
+
+	if (lines.length === 0) {
+		return { filePath, appended: 0, skipped: !fs.existsSync(/* turbopackIgnore: true */ filePath) };
+	}
+
+	fs.mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true });
+	const prefix = state.needsLeadingNewline ? "\n" : "";
+	fs.appendFileSync(/* turbopackIgnore: true */ filePath, `${prefix}${lines.join("\n")}\n`, "utf8");
+	return { filePath, appended: lines.length, skipped: false };
+}
+
 export function syncAllChatsToPiSessions(
 	records: readonly ChatRecord[],
 	options: PiMirrorOptions = {},
+	jobs: readonly JobRecord[] = [],
 ): PiAllMirrorResult {
 	const { dir } = resolvePiMirrorDir(options);
-	let chatsUpdated = 0;
+	const updatedChatIds = new Set<string>();
 	let entriesAppended = 0;
 	const errors: string[] = [];
 
@@ -418,7 +506,7 @@ export function syncAllChatsToPiSessions(
 		try {
 			const res = mirrorChatToPiSession(record, { ...options, dir });
 			if (res.appended > 0) {
-				chatsUpdated++;
+				updatedChatIds.add(record.id);
 				entriesAppended += res.appended;
 			}
 		} catch (error) {
@@ -426,10 +514,22 @@ export function syncAllChatsToPiSessions(
 		}
 	}
 
+	for (const job of jobs) {
+		try {
+			const res = mirrorJobToPiSession(job, { ...options, dir });
+			if (res.appended > 0) {
+				updatedChatIds.add(job.chatId);
+				entriesAppended += res.appended;
+			}
+		} catch (error) {
+			errors.push(`${job.id}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
 	return {
 		targetDir: dir,
 		chatsScanned: records.length,
-		chatsUpdated,
+		chatsUpdated: updatedChatIds.size,
 		entriesAppended,
 		errors,
 	};

@@ -3,14 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import type { ChatRecord } from "../src/core/contracts.ts";
+import type { ChatRecord, JobRecord } from "../src/core/contracts.ts";
 import { sanitizeUserSettings, type UserSettings } from "../src/core/settings.ts";
 import {
 	isValidPiTreeId,
 	mirrorChatToPiSession,
+	mirrorJobToPiSession,
 	resolvePiMirrorDir,
 	shouldAutoMirrorPi,
 	splitPiModel,
+	syncAllChatsToPiSessions,
 } from "../src/store/pi-session-mirror.ts";
 import {
 	piSessionMirrorGetResponse,
@@ -283,6 +285,101 @@ describe("Pi session JSONL mirror for CC Switch", () => {
 			const dupUsers = dupLines.filter((l) => l.type === "message" && l.message?.role === "user");
 			assert.equal(dupUsers.length, 2);
 			assert.notEqual(dupUsers[0]?.id, dupUsers[1]?.id);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("mirrors background subagent job calls strictly append-only and supports legacy terminal fallback", () => {
+		const dir = makeTempDir("lh-pi-mirror-jobs-");
+		try {
+			const jobWithCalls: JobRecord = {
+				id: "job_pdf_test_01",
+				chatId: "chat_job_mirror_01",
+				kind: "pdf",
+				toolCallId: "tc_pdf_01",
+				activity: "Inspect lecture slides",
+				status: "running",
+				createdAt: "2026-12-12T02:00:00.000Z",
+				updatedAt: "2026-12-12T02:01:00.000Z",
+				usage: {
+					model: "antigravity-cli:gemini-4-hydrogen",
+					inputTokens: 1200,
+					outputTokens: 300,
+					cacheReadTokens: 400,
+					cacheWriteTokens: 0,
+					reasoningTokens: undefined,
+					steps: 1,
+					calls: [
+						{ inputTokens: 1200, outputTokens: 300, cacheReadTokens: 400, cacheWriteTokens: 0, reasoningTokens: undefined },
+					],
+				},
+			};
+
+			// First call while job is still running creates session header + appends call 0 immediately.
+			const first = mirrorJobToPiSession(jobWithCalls, { dir });
+			assert.equal(first.skipped, false);
+			assert.equal(first.appended, 2);
+			const filePath = path.join(dir, "chat_job_mirror_01.jsonl");
+			const bytes1 = fs.readFileSync(filePath);
+
+			// Second call lands in job.usage.calls -> only the new call is appended byte-strictly.
+			const updatedJob: JobRecord = {
+				...jobWithCalls,
+				status: "done",
+				updatedAt: "2026-12-12T02:02:00.000Z",
+				usage: {
+					...jobWithCalls.usage!,
+					inputTokens: 3200,
+					outputTokens: 550,
+					cacheReadTokens: 1400,
+					calls: [
+						...jobWithCalls.usage!.calls!,
+						{ inputTokens: 2000, outputTokens: 250, cacheReadTokens: 1000, cacheWriteTokens: 0, reasoningTokens: undefined },
+					],
+				},
+			};
+			const second = mirrorJobToPiSession(updatedJob, { dir });
+			assert.equal(second.appended, 1);
+			const bytes2 = fs.readFileSync(filePath);
+			assert.equal(bytes2.subarray(0, bytes1.length).equals(bytes1), true, "prior bytes must remain immutable");
+
+			// Re-syncing is idempotent (0 bytes appended).
+			const third = mirrorJobToPiSession(updatedJob, { dir });
+			assert.equal(third.appended, 0);
+
+			// Legacy job without calls[] only mirrors once terminal (prevents double counting while running).
+			const legacyRunning: JobRecord = {
+				id: "job_legacy_02",
+				chatId: "chat_job_mirror_01",
+				kind: "visual",
+				toolCallId: "tc_vis_02",
+				activity: "Legacy diagram",
+				status: "running",
+				createdAt: "2026-12-12T02:03:00.000Z",
+				updatedAt: "2026-12-12T02:03:10.000Z",
+				usage: {
+					model: "custom:claude-opus-5-5",
+					inputTokens: 500,
+					outputTokens: 100,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: undefined,
+					steps: 1,
+				},
+			};
+			assert.equal(mirrorJobToPiSession(legacyRunning, { dir }).appended, 0);
+
+			const legacyDone: JobRecord = { ...legacyRunning, status: "done" };
+			const syncSummary = syncAllChatsToPiSessions([], { dir }, [updatedJob, legacyDone]);
+			assert.equal(syncSummary.entriesAppended, 1);
+
+			const lines = fs.readFileSync(filePath, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+			const assistantEntries = lines.filter((e) => e.type === "message" && (e.message as Record<string, unknown>)?.role === "assistant");
+			assert.equal(assistantEntries.length, 3);
+			const lastMsg = assistantEntries[2]!.message as { model: string; usage: { input: number; output: number; totalTokens: number } };
+			assert.equal(lastMsg.model, "claude-opus-5-5");
+			assert.deepEqual(lastMsg.usage, { input: 500, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 600 });
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}

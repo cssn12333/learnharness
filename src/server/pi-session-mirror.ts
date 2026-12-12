@@ -1,11 +1,11 @@
-import type { ChatRecord } from "../core/contracts.ts";
+import type { ChatRecord, JobRecord } from "../core/contracts.ts";
 import {
 	countMirroredPiFiles,
 	syncAllChatsToPiSessions,
 	type PiMirrorOptions,
 } from "../store/pi-session-mirror.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
-import { loadAllChatsForPiMirror, syncPiSessionMirrorOnBoot } from "./pi-session-mirror-boot.ts";
+import { loadAllChatsForPiMirror, loadAllJobsForPiMirror, syncPiSessionMirrorOnBoot } from "./pi-session-mirror-boot.ts";
 import { isTrustedMutationRequest } from "./study-notes.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 
@@ -46,6 +46,7 @@ export async function piSessionMirrorPutResponse(
 		readRecord?: typeof readSettings;
 		writeRecord?: typeof writeSettings;
 		loadChats?: () => ChatRecord[];
+		loadJobs?: () => JobRecord[];
 		mirrorOptions?: PiMirrorOptions;
 		trustedMutation?: (req: Request) => boolean;
 	} = {},
@@ -68,7 +69,11 @@ export async function piSessionMirrorPutResponse(
 	const record = readRecord() ?? { version: 1 };
 	const stored = writeRecord({ ...record, piSessionMirror: { enabled } });
 	const sync = enabled
-		? syncAllChatsToPiSessions((deps.loadChats ?? (() => loadAllChatsForPiMirror()))(), deps.mirrorOptions)
+		? syncAllChatsToPiSessions(
+			(deps.loadChats ?? (() => loadAllChatsForPiMirror()))(),
+			deps.mirrorOptions,
+			deps.loadJobs ? deps.loadJobs() : deps.loadChats ? [] : loadAllJobsForPiMirror(),
+		)
 		: undefined;
 	const { targetDir, mirroredFiles } = countMirroredPiFiles(deps.mirrorOptions);
 	return Response.json({
@@ -84,6 +89,7 @@ export async function piSessionMirrorPostResponse(
 	request: Request,
 	deps: {
 		loadChats?: () => ChatRecord[];
+		loadJobs?: () => JobRecord[];
 		mirrorOptions?: PiMirrorOptions;
 		trustedMutation?: (req: Request) => boolean;
 	} = {},
@@ -91,7 +97,11 @@ export async function piSessionMirrorPostResponse(
 	if (request.method !== "POST" || !authorizedMirrorRequest(request) || !(deps.trustedMutation ?? isTrustedMutationRequest)(request)) {
 		return Response.json({ error: "Pi session mirror sync requires a trusted same-origin request." }, { status: 403, headers: HEADERS });
 	}
-	const sync = syncAllChatsToPiSessions((deps.loadChats ?? (() => loadAllChatsForPiMirror()))(), deps.mirrorOptions);
+	const sync = syncAllChatsToPiSessions(
+		(deps.loadChats ?? (() => loadAllChatsForPiMirror()))(),
+		deps.mirrorOptions,
+		deps.loadJobs ? deps.loadJobs() : deps.loadChats ? [] : loadAllJobsForPiMirror(),
+	);
 	const { mirroredFiles } = countMirroredPiFiles(deps.mirrorOptions);
 	return Response.json({ ok: true, ...sync, mirroredFiles }, { headers: HEADERS });
 }

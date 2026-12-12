@@ -472,6 +472,7 @@ export async function generateAndSaveStudyNote(
 		`Session transcript:\n\n${transcript}`,
 	];
 
+	const steps: Array<{ inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; reasoningTokens: number | undefined }> = [];
 	try {
 		const result = await runSubagent([], {
 			role: "extractor",
@@ -480,7 +481,34 @@ export async function generateAndSaveStudyNote(
 			prompt: promptParts.join("\n\n---\n\n"),
 			maxTurns: 1,
 			chatId,
+			onUsage: (u) => {
+				steps.push({
+					inputTokens: u.input,
+					outputTokens: u.output,
+					cacheReadTokens: u.cacheRead,
+					cacheWriteTokens: u.cacheWrite,
+					reasoningTokens: u.reasoning,
+				});
+			},
 		});
+		if (steps.length > 0) {
+			const inputTokens = steps.reduce((sum, s) => sum + s.inputTokens, 0);
+			const outputTokens = steps.reduce((sum, s) => sum + s.outputTokens, 0);
+			const cacheReadTokens = steps.reduce((sum, s) => sum + s.cacheReadTokens, 0);
+			const cacheWriteTokens = steps.reduce((sum, s) => sum + s.cacheWriteTokens, 0);
+			if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens > 0) {
+				const noteTurnId = `note_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
+				try {
+					stores.chatStore.appendTurnUsage(chatId, {
+						id: noteTurnId,
+						messageId: noteTurnId,
+						at: new Date().toISOString(),
+						model: `${engine.model.provider}:${engine.model.id}`,
+						steps,
+					});
+				} catch { /* best-effort usage capture */ }
+			}
+		}
 		const summary = stripOuterMarkdownFence(result.text);
 		if (!summary) {
 			return { ok: false, status: 502, error: "The model returned an empty study note." };
