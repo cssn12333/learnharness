@@ -49,7 +49,7 @@ import { DictationBar, finishDictation, joinDictation, useDictation, type Dictat
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { JobsContext } from "@/components/jobs-context";
+import { collectDeliveredJobIds, DeliveredJobIdsContext, JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
@@ -1663,6 +1663,8 @@ export function Chat({
 
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+	const deliveredJobIds = useMemo(() => collectDeliveredJobIds(messages), [messages]);
+
 	return (
 		<ChatActionsContext.Provider
 			value={{
@@ -1680,6 +1682,7 @@ export function Chat({
 			}}
 		>
 		<JobsContext.Provider value={jobs}>
+		<DeliveredJobIdsContext.Provider value={deliveredJobIds}>
 		<CitationActionsContext.Provider value={citationActions}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
@@ -2346,6 +2349,7 @@ export function Chat({
 			</div>
 		</div>
 		</CitationActionsContext.Provider>
+		</DeliveredJobIdsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
