@@ -74,6 +74,11 @@ export {
 	type AntigravityCliAuthStatus,
 	type AntigravityCliStatus,
 } from "./contracts/antigravity-cli.ts";
+export {
+	CODEX_CLI_PROVIDER,
+	type CodexCliState,
+	type CodexCliStatus,
+} from "./contracts/codex-cli.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved

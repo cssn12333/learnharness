@@ -59,6 +59,8 @@ import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityCliAvailable } from "./antigravity-cli-config.ts";
 import { ANTIGRAVITY_CLI_PROVIDER } from "../agent/antigravity-cli/constants.ts";
+import { codexCliAvailable } from "./codex-cli-config.ts";
+import { CODEX_CLI_PROVIDER } from "../agent/codex-cli/constants.ts";
 import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
@@ -204,6 +206,7 @@ export function providerKeyPresent(provider: string): boolean {
 	// Consulted at admission, not inside already-running agent loops.
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_CLI_PROVIDER) return antigravityCliAvailable();
+	if (provider === CODEX_CLI_PROVIDER) return codexCliAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
 	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);

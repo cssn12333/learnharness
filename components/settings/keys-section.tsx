@@ -41,6 +41,7 @@ import { SettingsGroup } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
 import { AntigravityCliInstallationStatus } from "./antigravity-cli-status.tsx";
+import { CodexCliInstallationStatus } from "./codex-cli-status.tsx";
 import { ProviderMenuList } from "./model-menu.tsx";
 import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
@@ -604,6 +605,7 @@ export function KeysSection({
 				<div className="space-y-4">
 					<ClaudeCodeInstallationStatus />
 					<AntigravityCliInstallationStatus />
+					<CodexCliInstallationStatus />
 				</div>
 			</SettingsGroup>
 

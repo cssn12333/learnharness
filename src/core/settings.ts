@@ -33,6 +33,7 @@ import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import { ANTIGRAVITY_CLI_PROVIDER } from "./contracts/antigravity-cli.ts";
+import { CODEX_CLI_PROVIDER } from "./contracts/codex-cli.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
@@ -176,6 +177,7 @@ export interface ProviderKeyMissing {
 const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
 const ANTIGRAVITY_CLI_UNAVAILABLE = "Antigravity CLI is unavailable. Enable and set it up in Settings → Providers.";
+const CODEX_CLI_UNAVAILABLE = "Codex OAuth (CC Switch / ~/.codex) is unavailable. Enable it in Settings → Providers and ensure ~/.codex/auth.json is signed in.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
@@ -183,7 +185,9 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
 			? CLAUDE_CODE_UNAVAILABLE
 			: provider === ANTIGRAVITY_CLI_PROVIDER
 				? ANTIGRAVITY_CLI_UNAVAILABLE
-				: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+				: provider === CODEX_CLI_PROVIDER
+					? CODEX_CLI_UNAVAILABLE
+					: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
@@ -194,7 +198,7 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_CLI_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_CLI_UNAVAILABLE || error === CODEX_CLI_UNAVAILABLE);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -568,6 +572,8 @@ export interface UserSettings {
 	claudeCode?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for Google Antigravity CLI (agy ACP); absent/invalid is off. */
 	antigravityCli?: { enabled?: boolean };
+	/** Explicit app-wide opt-in for local Codex OAuth (~/.codex/auth.json, shared with CC Switch / Codex CLI); absent/invalid is off. */
+	codexCli?: { enabled?: boolean };
 	/** Mirror billed chats as append-only Pi session JSONL (~/.pi/agent/sessions/learnharness/) for CC Switch; absent defaults to enabled. */
 	piSessionMirror?: { enabled?: boolean };
 	agent?: AgentSettings;
@@ -992,6 +998,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.antigravityCli !== undefined) {
 		const raw = r.antigravityCli;
 		out.antigravityCli = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
+			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.codexCli !== undefined) {
+		const raw = r.codexCli;
+		out.codexCli = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
 	}

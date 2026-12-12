@@ -63,6 +63,7 @@ export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse, claudeCodeAuthResponse } from "./claude-code.ts";
 export { antigravityCliGetResponse, antigravityCliPutResponse, antigravityCliAuthResponse } from "./antigravity-cli.ts";
+export { codexCliGetResponse, codexCliPutResponse } from "./codex-cli.ts";
 export {
 	piSessionMirrorGetResponse,
 	piSessionMirrorPutResponse,
