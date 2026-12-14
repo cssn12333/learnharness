@@ -160,7 +160,9 @@ function DemoFrame({
 }) {
 	const t = useT();
 	const actions = useContext(ChatActionsContext);
+	const containerRef = useRef<HTMLDivElement | null>(null);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
+	const [mounted, setMounted] = useState(() => typeof IntersectionObserver === "undefined");
 	const [state, setState] = useState<DemoBridgeState>(INITIAL_DEMO_BRIDGE_STATE);
 	// Brightness inversion (owner, 2026-10-07): the switch state PERSISTS on
 	// the steer record (details.ui.inverted) — seeded here, written through
@@ -179,9 +181,35 @@ function DemoFrame({
 			body: JSON.stringify({ input: { messageId, inverted: next } }),
 		}).catch(() => {});
 	};
-	const srcDoc = useMemo(() => buildDemoSrcDoc(html), [html]);
+
+	// Defer mounting sandboxed iframes until the card nears the viewport so
+	// switching into a long session with many historical demos does not
+	// cold-boot dozens of iframe contexts simultaneously.
+	useEffect(() => {
+		if (mounted) return;
+		if (typeof IntersectionObserver === "undefined") {
+			setMounted(true);
+			return;
+		}
+		const el = containerRef.current;
+		if (!el) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					setMounted(true);
+					observer.disconnect();
+				}
+			},
+			{ rootMargin: "600px 0px" },
+		);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [mounted]);
+
+	const srcDoc = useMemo(() => (mounted ? buildDemoSrcDoc(html) : ""), [html, mounted]);
 
 	useEffect(() => {
+		if (!mounted) return;
 		const onMessage = (event: MessageEvent) => {
 			// Only messages from THIS demo's iframe (the sandbox gives it an
 			// opaque origin; the window reference still matches).
@@ -190,10 +218,10 @@ function DemoFrame({
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, []);
+	}, [mounted]);
 
 	return (
-		<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="demo-card">
+		<div ref={containerRef} className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="demo-card">
 			{/* Caption header (owner, 2026-10-07): kind label + title in the
 			   label's size/tracking (title normal-case, foreground) — the
 			   figure card's grammar plus a name. Switch + download far right. */}
@@ -232,30 +260,47 @@ function DemoFrame({
 					onSend={actions ? () => actions.sendText(`The demo "${title}" threw an error: ${state.error}`) : undefined}
 				/>
 			)}
-			<iframe
-				ref={iframeRef}
-				title={title}
-				// allow-scripts ONLY — no allow-same-origin: the demo can run code
-				// but never touch the app's storage, cookies, or DOM.
-				sandbox="allow-scripts"
-				srcDoc={srcDoc}
-				// scrolling OFF (owner, 2026-10-07): the bridge auto-sizes the
-				// iframe to its content, so an internal scrollbar can only appear
-				// before the first resize lands — and a scrollable iframe TRAPS
-				// the wheel (session scrolling stalls over the demo). With
-				// scrolling disabled the wheel chains straight to the session.
-				scrolling="no"
-				className="mt-2 w-full rounded-lg border bg-white"
-				// content-box: the bridge reports the CONTENT height — with the
-				// preflight's border-box the 2px border would eat into it and clip
-				// the bottom of the demo (smoke finding, 2026-10-07).
-				style={{
-					height: state.height ?? 360,
-					boxSizing: "content-box",
-					filter: inverted ? "invert(1) hue-rotate(180deg)" : undefined,
-				}}
-				data-testid="demo-iframe"
-			/>
+			{mounted ? (
+				<iframe
+					ref={iframeRef}
+					title={title}
+					// allow-scripts ONLY — no allow-same-origin: the demo can run code
+					// but never touch the app's storage, cookies, or DOM.
+					sandbox="allow-scripts"
+					srcDoc={srcDoc}
+					// scrolling OFF (owner, 2026-10-07): the bridge auto-sizes the
+					// iframe to its content, so an internal scrollbar can only appear
+					// before the first resize lands — and a scrollable iframe TRAPS
+					// the wheel (session scrolling stalls over the demo). With
+					// scrolling disabled the wheel chains straight to the session.
+					scrolling="no"
+					className="mt-2 w-full rounded-lg border bg-white"
+					// content-box: the bridge reports the CONTENT height — with the
+					// preflight's border-box the 2px border would eat into it and clip
+					// the bottom of the demo (smoke finding, 2026-10-07).
+					style={{
+						height: state.height ?? 360,
+						boxSizing: "content-box",
+						filter: inverted ? "invert(1) hue-rotate(180deg)" : undefined,
+					}}
+					data-testid="demo-iframe"
+				/>
+			) : (
+				<div
+					data-testid="demo-frame-placeholder"
+					className="mt-2 flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/30 text-xs text-muted-foreground"
+					style={{ height: state.height ?? 360 }}
+				>
+					<span>{t("Interactive demo loads automatically when scrolled into view.", "滚动到此处时自动加载交互演示。")}</span>
+					<button
+						type="button"
+						onClick={() => setMounted(true)}
+						className="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+					>
+						{t("Load now", "立即加载")}
+					</button>
+				</div>
+			)}
 		</div>
 	);
 }

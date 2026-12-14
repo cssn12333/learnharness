@@ -63,6 +63,36 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 	return { ...record, version: CURRENT_CHAT_VERSION }; // the in-memory twin of what landed on disk
 }
 
+type ChatMessageWriteListener = (chatId: string) => void;
+
+interface LhChatWriteGlobal {
+	__lhChatMessageWriteListeners?: Set<ChatMessageWriteListener>;
+}
+
+function messageWriteListeners(): Set<ChatMessageWriteListener> {
+	const g = globalThis as typeof globalThis & LhChatWriteGlobal;
+	return (g.__lhChatMessageWriteListeners ??= new Set());
+}
+
+/** Process-local notification for server waiters (e.g. waitForIdle) when a
+ *  chat's transcript or existence changes — avoids polling the JSON file while
+ *  keeping content writes silent on the public SSE bus (THE SILENCE LAW). */
+export function onChatMessagesChanged(listener: ChatMessageWriteListener): () => void {
+	const set = messageWriteListeners();
+	set.add(listener);
+	return () => set.delete(listener);
+}
+
+function notifyChatMessagesChanged(chatId: string): void {
+	for (const listener of [...messageWriteListeners()]) {
+		try {
+			listener(chatId);
+		} catch (err) {
+			console.error(`[chat ${chatId}] message-write listener failed:`, err);
+		}
+	}
+}
+
 /** THE WRITE CHOKE POINT (schema-versioning wave, owner 2026-10-10): every
  *  record persist goes through here and carries the CURRENT version stamp —
  *  lazy migration means existing files only get stamped on their next write.
@@ -148,6 +178,7 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record);
+	notifyChatMessagesChanged(id);
 }
 
 /** A synchronous read/merge/write keeps concurrent worker and turn writes from losing snapshots. */
@@ -226,6 +257,7 @@ function deleteChat(id: string): boolean {
 		fs.unlinkSync(chatFile(id));
 		removeLeftoverTemps(chatFile(id));
 		emit("chats-changed", {}); // only a real removal — the present-entry law
+		notifyChatMessagesChanged(id);
 		return true;
 	} catch {
 		return false; // never existed, already deleted, or unreadable — same answer
