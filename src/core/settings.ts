@@ -358,11 +358,15 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 };
 
+export type UiLocale = "en" | "zh";
+
 /** General settings — app-level behavior. Version DISPLAY and plans login
  *  live outside the record (package.json / auth.json) by owner decision. */
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** UI chrome language ("en" | "zh"). Defaults to "en". */
+	language?: UiLocale;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -584,6 +588,8 @@ export interface UserSettings {
 	antigravity?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for local Codex CLI OAuth (~/.codex/auth.json); absent/invalid is off. */
 	codexCli?: { enabled?: boolean };
+	/** Mirror chat/job usage into ~/.pi/agent/sessions/learnharness/ for CC Switch. */
+	piSessionMirror?: { enabled?: boolean };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -631,7 +637,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, language: "en" },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -685,6 +691,7 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	if (raw.language === "en" || raw.language === "zh") out.language = raw.language;
 	return out;
 }
 
@@ -1001,10 +1008,19 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.antigravity = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	} else if (r.antigravityCli !== null && typeof r.antigravityCli === "object" && !Array.isArray(r.antigravityCli)
+		&& typeof (r.antigravityCli as Record<string, unknown>).enabled === "boolean") {
+		out.antigravity = { enabled: (r.antigravityCli as { enabled: boolean }).enabled };
 	}
 	if (r.codexCli !== undefined) {
 		const raw = r.codexCli;
 		out.codexCli = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
+			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.piSessionMirror !== undefined) {
+		const raw = r.piSessionMirror;
+		out.piSessionMirror = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
 	}

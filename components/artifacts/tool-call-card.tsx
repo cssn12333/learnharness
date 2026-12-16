@@ -39,6 +39,10 @@ function headlineArg(tool: string, input: unknown): string {
 	if (tool === "list_propositions" && typeof inp.session === "string" && inp.session.length > 0) {
 		return inp.session;
 	}
+	if (tool === "save_lesson_note") {
+		if (typeof inp.filename === "string" && inp.filename.length > 0) return inp.filename;
+		if (typeof inp.title === "string" && inp.title.length > 0) return inp.title;
+	}
 	return "";
 }
 

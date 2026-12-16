@@ -69,6 +69,19 @@ export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pre
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export { antigravityInstallationResponse } from "./antigravity.ts";
 export { codexCliStatusResponse } from "./codex-cli.ts";
+export {
+	piSessionMirrorGetResponse,
+	piSessionMirrorPostResponse,
+	piSessionMirrorPutResponse,
+	syncPiSessionMirrorOnBoot,
+} from "./pi-session-mirror.ts";
+export {
+	discoverCourseNotesForChat,
+	generateAndSaveStudyNote,
+	getStudyNoteStatus,
+	isTrustedMutationRequest,
+	writeLessonNote,
+} from "./study-notes.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

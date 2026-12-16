@@ -25,6 +25,7 @@ import { grepTool } from "./grep.ts";
 import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { createShowImageTool } from "./show-image.ts";
+import { saveLessonNoteTool, type StudyNotesToolContext } from "./study-notes.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
@@ -47,6 +48,7 @@ export interface PracticeToolContext {
 	 *  Each absent context (tests) = absent from the registry. */
 	graph?: GraphToolContext;
 	jobs?: JobToolContext;
+	studyNotes?: StudyNotesToolContext;
 }
 
 /** TURN-SCOPED GATE STATE (the BKT incident, 2026-10-05): the gates used
@@ -220,5 +222,6 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 		...(ctx.chatStore?.saveImageSnapshot
 			? { show_image: createShowImageTool({ chatId: ctx.chatId, chatStore: { saveImageSnapshot: ctx.chatStore.saveImageSnapshot.bind(ctx.chatStore) }, canAnnotate: false }) }
 			: {}),
+		...(ctx.studyNotes ? { save_lesson_note: saveLessonNoteTool(ctx.studyNotes) } : {}),
 	});
 }

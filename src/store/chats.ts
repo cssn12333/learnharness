@@ -20,6 +20,17 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { mirrorChatToPiSession, shouldAutoMirrorPi } from "./pi-session-mirror.ts";
+import { readSettings } from "./settings.ts";
+
+function tryMirrorPi(record: ChatRecord): void {
+	try {
+		if (!shouldAutoMirrorPi(readSettings())) return;
+		mirrorChatToPiSession(record);
+	} catch (error) {
+		console.warn(`[chat ${record.id}] pi session mirror failed:`, error);
+	}
+}
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -49,6 +60,7 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 	};
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record);
+	tryMirrorPi(record);
 	emit("chats-changed", {});
 	return { ...record, version: CURRENT_CHAT_VERSION }; // the in-memory twin of what landed on disk
 }
@@ -333,6 +345,7 @@ function appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOption
 		? record.turns
 		: [...(record.turns ?? []), entry];
 	writeChat(record, options?.nativeSettlement === true);
+	tryMirrorPi(record);
 }
 
 /** Append one extraction-run usage entry to the record's extractions
@@ -345,6 +358,7 @@ function appendExtractionUsage(id: string, entry: ExtractionRunUsage): void {
 		? record.extractions
 		: [...(record.extractions ?? []), entry];
 	writeChat(record);
+	tryMirrorPi(record);
 }
 
 /** Persist the per-chat model/thinking settings — replace-whole (the
@@ -370,6 +384,7 @@ function renameChat(id: string, title: string): ChatRecord {
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
 	writeChat(record);
+	tryMirrorPi(record);
 	emit("chats-changed", {});
 	return publicChat(record);
 }

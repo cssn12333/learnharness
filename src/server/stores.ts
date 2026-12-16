@@ -14,6 +14,7 @@ import { settingsStore } from "../store/settings.ts";
 import { themeStore } from "../store/themes.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
+import { syncPiSessionMirrorOnBoot } from "./pi-session-mirror-boot.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
@@ -45,3 +46,16 @@ configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestCon
 // Boot: register the custom endpoint (when configured) into piModels(); the
 // POST /api/custom-provider route re-syncs after every connect.
 syncCustomProvider();
+
+// Non-blocking background sync so historical chat/job usage mirrors to CC Switch
+// without delaying initial server startup or page load.
+if (process.env.NODE_ENV !== "test") {
+	const bootSyncTimer = setTimeout(() => {
+		try {
+			syncPiSessionMirrorOnBoot();
+		} catch (error) {
+			console.warn("[pi-session-mirror] delayed boot sync failed:", error);
+		}
+	}, 4000);
+	bootSyncTimer.unref?.();
+}
